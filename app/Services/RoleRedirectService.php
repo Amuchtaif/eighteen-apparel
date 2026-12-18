@@ -8,8 +8,16 @@ class RoleRedirectService
 {
     public function getDashboardRoute(User $user): string
     {
-        $adminRoles = config('roles.admin_roles', ['Owner', 'Super Admin']);
-        if ($user->role && in_array($user->role->name, $adminRoles, true)) {
+        if ($user->isSuperAdmin() || $user->isFullAccess() || $user->hasRole(['Owner'])) {
+            return route('dashboard');
+        }
+        if ($user->canAccessAdminPanel()) {
+            if ($user->can('production.view')) {
+                return route('production.monitoring');
+            }
+            if ($user->can('orders.view')) {
+                return route('orders.index');
+            }
             return route('dashboard');
         }
         return route('employee.dashboard');
@@ -17,7 +25,6 @@ class RoleRedirectService
 
     public function isAdminRole(User $user): bool
     {
-        $adminRoles = config('roles.admin_roles', ['Owner', 'Super Admin']);
-        return $user->role && in_array($user->role->name, $adminRoles, true);
+        return $user->canAccessAdminPanel();
     }
 }

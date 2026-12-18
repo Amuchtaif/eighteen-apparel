@@ -79,9 +79,13 @@ class Database
     public static function transaction(Closure $callback): mixed
     {
         $pdo = self::pdo();
-        $isRoot = self::$transactionDepth === 0;
+        $isRoot = self::$transactionDepth === 0 && !$pdo->inTransaction();
+        $savepoint = null;
         if ($isRoot) {
             $pdo->beginTransaction();
+        } else {
+            $savepoint = 'sp_' . (self::$transactionDepth + 1) . '_' . bin2hex(random_bytes(3));
+            $pdo->exec("SAVEPOINT `{$savepoint}`");
         }
         self::$transactionDepth++;
 
@@ -90,12 +94,16 @@ class Database
             self::$transactionDepth--;
             if ($isRoot) {
                 $pdo->commit();
+            } elseif ($savepoint !== null) {
+                $pdo->exec("RELEASE SAVEPOINT `{$savepoint}`");
             }
             return $result;
         } catch (Throwable $e) {
             self::$transactionDepth--;
             if ($isRoot && $pdo->inTransaction()) {
                 $pdo->rollBack();
+            } elseif ($savepoint !== null && $pdo->inTransaction()) {
+                $pdo->exec("ROLLBACK TO SAVEPOINT `{$savepoint}`");
             }
             throw $e;
         }

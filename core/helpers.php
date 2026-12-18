@@ -120,6 +120,18 @@ function auth_id(): ?int
     return Auth::id();
 }
 
+function can(string $permission): bool
+{
+    $user = Auth::user();
+    return $user ? $user->can($permission) : false;
+}
+
+function can_any(array $permissions): bool
+{
+    $user = Auth::user();
+    return $user ? $user->canAny($permissions) : false;
+}
+
 function request(): Request
 {
     return Request::capture();

@@ -1,6 +1,5 @@
 <?php
-$allowedAdminPanelRoles = ['Super Admin', 'Owner', 'Sales', 'Production', 'HRD', 'Finance'];
-if (auth_check() && !in_array(auth_user()->role->name ?? '', $allowedAdminPanelRoles, true)) {
+if (auth_check() && !auth_user()->canAccessAdminPanel()) {
     \Core\View::includePartial('layouts.employee-mobile');
     return;
 }
@@ -169,6 +168,9 @@ if (auth_check() && !in_array(auth_user()->role->name ?? '', $allowedAdminPanelR
                             </span>
                             <span class="text-[11px] text-[#4B5563] block leading-tight">
                                 <?= e(auth_user()->role->name ?? 'Staf') ?>
+                                <?php if (auth_user() && auth_user()->isFullAccess() && !auth_user()->isSuperAdmin()): ?>
+                                    · <span class="font-semibold text-[#005BB5]">Full Access</span>
+                                <?php endif; ?>
                             </span>
                         </div>
                         <div class="h-9 w-9 rounded-lg bg-[#111827] flex items-center justify-center font-mono font-semibold text-white text-xs uppercase">

@@ -3,118 +3,119 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
-use App\Models\Order;
 use App\Models\OrderAttachment;
 use App\Models\Setting;
+use App\Services\OrderService;
+use App\Services\PricingService;
 use Core\Database;
 use Core\Request;
-use Core\Response;
+use Core\Session;
 use Exception;
+use InvalidArgumentException;
 
 class CustomOrderController extends Controller
 {
-    public function showForm(): void
+    public function showForm(Request $request): void
     {
-        view('custom-order.form');
+        $pricingCatalog = (new PricingService())->getPricingCatalog(true);
+
+        $activeCodes = array_map(
+            static fn (array $pkg): string => (string) ($pkg['code'] ?? ''),
+            $pricingCatalog['packages'] ?? []
+        );
+        $rawPackage = strtolower(trim((string) $request->query('package', '')));
+        $preselectedPackage = in_array($rawPackage, $activeCodes, true) ? $rawPackage : null;
+
+        view('custom-order.form', compact('pricingCatalog', 'preselectedPackage'));
     }
 
     public function submitForm(Request $request): void
     {
         $request->validate([
-            'nama_pemesan' => 'required|string|max:255',
-            'no_wa' => 'required|string|max:50',
-            'nama_pesanan' => 'required|string|max:255',
-            'jenis_apparel' => 'required|string|max:255',
-            'jenis_apparel_lainnya' => 'nullable|required_if:jenis_apparel,Lainnya|string|max:255',
-            'jumlah_pesanan' => 'required|integer|min:1',
-            'target_penggunaan' => 'nullable|date|after_or_equal:today',
-            'budget_perkiraan' => 'nullable|string',
-            'email' => 'nullable|email|max:255',
-            'kota_kabupaten' => 'nullable|string|max:255',
+            'nama_pemesan'       => 'required|string|max:255',
             'instansi_komunitas' => 'nullable|string|max:255',
-            'catatan_kebutuhan' => 'nullable|string',
-            'logo_files.*' => 'nullable|file|mimes:jpg,jpeg,png,pdf,ai,cdr|max:10240',
-            'design_files.*' => 'nullable|file|mimes:jpg,jpeg,png,pdf,ai,cdr|max:10240',
-            'color_files.*' => 'nullable|file|mimes:jpg,jpeg,png,pdf,ai,cdr|max:10240',
+            'no_wa'              => 'required|string|max:50',
+            'email'              => 'nullable|email|max:255',
+            'kota_kabupaten'     => 'nullable|string|max:255',
+            'nama_pesanan'       => 'required|string|max:255',
+            'target_penggunaan'  => 'nullable|date|after_or_equal:today',
+            'catatan_kebutuhan'  => 'nullable|string|max:5000',
+            'items_json'         => 'required|string',
+            'logo_files.*'       => 'nullable|file|mimes:jpg,jpeg,png,pdf,ai,cdr|max:10240',
+            'design_files.*'     => 'nullable|file|mimes:jpg,jpeg,png,pdf,ai,cdr|max:10240',
+            'color_files.*'      => 'nullable|file|mimes:jpg,jpeg,png,pdf,ai,cdr|max:10240',
             'supporting_files.*' => 'nullable|file|mimes:jpg,jpeg,png,pdf,ai,cdr|max:10240',
         ]);
 
+        $storedFiles = [];
+
         try {
-            $result = Database::transaction(function () use ($request) {
-                $noWa = (string) $request->input('no_wa');
-                $email = $request->input('email');
+            $sanitizedItems = $this->parseAndValidateItems((string) $request->input('items_json'));
 
-                if ($email) {
-                    $custRow = Database::fetch(
-                        'SELECT * FROM customers WHERE deleted_at IS NULL AND (phone = ? OR email = ?) LIMIT 1',
-                        [$noWa, $email]
-                    );
-                } else {
-                    $custRow = Database::fetch(
-                        'SELECT * FROM customers WHERE deleted_at IS NULL AND phone = ? LIMIT 1',
-                        [$noWa]
-                    );
-                }
+            // Strictly validate and recalculate all item prices & totals from DB master catalog
+            $pricingService = new PricingService();
+            $pricing = $pricingService->calculateOrder($sanitizedItems, 0.0, 0.0);
 
-                $customer = $custRow ? Customer::hydrate($custRow) : Customer::create([
-                    'company_name' => $request->input('instansi_komunitas') ?: ('Personal - ' . $request->input('nama_pemesan')),
-                    'contact_person' => $request->input('nama_pemesan'),
-                    'phone' => $noWa,
-                    'email' => $email ?: null,
-                    'city' => $request->input('kota_kabupaten'),
-                    'address' => '-',
-                ]);
+            $namaPemesan = trim((string) $request->input('nama_pemesan'));
+            $instansi = trim((string) ($request->input('instansi_komunitas') ?? ''));
+            $noWa = trim((string) $request->input('no_wa'));
+            $email = trim((string) ($request->input('email') ?? ''));
+            $kota = trim((string) ($request->input('kota_kabupaten') ?? ''));
+            $namaPesanan = trim((string) $request->input('nama_pesanan'));
+            $target = trim((string) ($request->input('target_penggunaan') ?? ''));
+            $target = $target !== '' ? date('Y-m-d', strtotime($target)) : null;
+            $catatan = trim((string) ($request->input('catatan_kebutuhan') ?? ''));
 
-                $prefix = 'ORD-' . date('Ym') . '-';
-                $latestRow = Database::fetch(
-                    'SELECT kode_order FROM orders WHERE kode_order LIKE ? ORDER BY kode_order DESC LIMIT 1',
-                    [$prefix . '%']
+            $order = Database::transaction(function () use (
+                $request,
+                $sanitizedItems,
+                $namaPemesan,
+                $instansi,
+                $noWa,
+                $email,
+                $kota,
+                $namaPesanan,
+                $target,
+                $catatan,
+                &$storedFiles
+            ) {
+                $customer = $this->findOrCreateCustomer(
+                    $namaPemesan,
+                    $noWa,
+                    $email !== '' ? $email : null,
+                    $instansi !== '' ? $instansi : null,
+                    $kota !== '' ? $kota : null
                 );
-                if ($latestRow) {
-                    $parts = explode('-', (string) $latestRow['kode_order']);
-                    $seq = ((int) end($parts)) + 1;
-                } else {
-                    $seq = 1;
+
+                $today = now()->toDateString();
+                $deadline = $target ?: now()->addDays(14)->toDateString();
+
+                $orderService = new OrderService();
+                $createdOrder = $orderService->createOrderWithItems(
+                    [
+                        'customer_id'     => (int) $customer->id,
+                        'nama_team'       => $namaPesanan,
+                        'jenis_apparel'   => 'Jersey Custom',
+                        'tanggal_masuk'   => $today,
+                        'deadline'        => $deadline,
+                        'discount_amount' => 0.00,
+                        'additional_fee'  => 0.00,
+                        'catatan'         => $catatan !== '' ? $catatan : null,
+                        'source'          => 'Landing Page',
+                    ],
+                    $sanitizedItems,
+                    null,
+                    null
+                );
+
+                if ($target !== null) {
+                    $createdOrder->update(['target_penggunaan' => $target]);
                 }
-                $kodeOrder = $prefix . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
-
-                $budget = null;
-                if ($request->filled('budget_perkiraan')) {
-                    $budget = (float) preg_replace('/[^0-9]/', '', (string) $request->input('budget_perkiraan'));
-                }
-
-                $jenisApparel = (string) $request->input('jenis_apparel');
-                if ($jenisApparel === 'Lainnya') {
-                    $jenisApparel = (string) $request->input('jenis_apparel_lainnya');
-                }
-
-                $target = $request->input('target_penggunaan') ?: null;
-
-                $order = Order::create([
-                    'kode_order' => $kodeOrder,
-                    'customer_id' => $customer->id,
-                    'nama_team' => $request->input('nama_pesanan'),
-                    'bahan' => '-',
-                    'tanggal_masuk' => now()->toDateString(),
-                    'deadline' => $target ?: now()->addDays(14)->toDateString(),
-                    'qty_esti' => (int) $request->input('jumlah_pesanan'),
-                    'qty_tink' => 0,
-                    'total_tagihan' => 0.00,
-                    'dp' => 0.00,
-                    'sisa_tagihan' => 0.00,
-                    'status_pembayaran' => 'Belum DP',
-                    'status_produksi' => 'Menunggu Review',
-                    'catatan' => $request->input('catatan_kebutuhan'),
-                    'source' => 'Landing Page',
-                    'jenis_apparel' => $jenisApparel,
-                    'target_penggunaan' => $target,
-                    'budget_perkiraan' => $budget,
-                ]);
 
                 $fileCategories = [
-                    'logo_files' => 'logo',
-                    'design_files' => 'design_reference',
-                    'color_files' => 'color_reference',
+                    'logo_files'       => 'logo',
+                    'design_files'     => 'design_reference',
+                    'color_files'      => 'color_reference',
                     'supporting_files' => 'supporting_file',
                 ];
 
@@ -127,8 +128,9 @@ class CustomOrderController extends Controller
                         foreach ($files as $file) {
                             if ($file && $file->isValid()) {
                                 $path = $file->store('attachments');
+                                $storedFiles[] = $path;
                                 OrderAttachment::create([
-                                    'order_id' => $order->id,
+                                    'order_id'  => $createdOrder->id,
                                     'file_name' => $file->getClientOriginalName(),
                                     'file_path' => $path,
                                     'file_type' => $fileType,
@@ -139,31 +141,270 @@ class CustomOrderController extends Controller
                     }
                 }
 
-                return $order;
+                return $createdOrder;
             });
 
+            $itemsSummary = array_map(static function (array $item): array {
+                return [
+                    'package_name'  => (string) $item['package_name'],
+                    'print_label'   => (string) $item['print_label'],
+                    'material_name' => (string) $item['material_name'],
+                    'material_type' => (string) $item['material_type'],
+                    'quantity'      => (int) $item['quantity'],
+                    'unit_price'    => (float) $item['unit_price'],
+                    'subtotal'      => (float) $item['subtotal'],
+                ];
+            }, $pricing['items']);
+
             redirect_route('custom-order.success', [], [
-                'success_order_code' => $result->kode_order,
-                'success_nama_pemesan' => $request->input('nama_pemesan'),
+                'success_order_code'    => (string) $order->kode_order,
+                'success_nama_pemesan'  => $namaPemesan,
+                'success_nama_pesanan'  => $namaPesanan,
+                'success_total_qty'     => (int) $pricing['total_qty'],
+                'success_total_tagihan' => (float) $pricing['total_tagihan'],
+                'success_items_summary' => $itemsSummary,
             ]);
         } catch (Exception $e) {
-            Response::back(['error' => 'Gagal memproses pesanan: ' . $e->getMessage()], true);
+            foreach ($storedFiles as $relPath) {
+                $fullPath = BASE_PATH . '/storage/app/public/' . ltrim($relPath, '/');
+                if (is_file($fullPath)) {
+                    @unlink($fullPath);
+                }
+            }
+
+            $message = $e instanceof InvalidArgumentException
+                ? $e->getMessage()
+                : 'Gagal memproses pesanan: ' . $e->getMessage();
+
+            Session::flashInput($request->all());
+            redirect_route('custom-order.form', [], ['error' => $message]);
         }
     }
 
     public function success(): void
     {
         $orderCode = session_get('success_order_code');
-        $namaPemesan = session_get('success_nama_pemesan');
+        $namaPemesan = (string) session_get('success_nama_pemesan', '');
+        $namaPesanan = (string) session_get('success_nama_pesanan', '');
+        $totalQty = (int) session_get('success_total_qty', 0);
+        $totalTagihan = (float) session_get('success_total_tagihan', 0.0);
+        $itemsSummary = session_get('success_items_summary', []);
+        if (!is_array($itemsSummary)) {
+            $itemsSummary = [];
+        }
 
         if (!$orderCode) {
             redirect_route('custom-order.form');
         }
 
-        $waNumber = Setting::getValue('whatsapp_number', '6281234567890');
-        $waMessage = "Halo Admin,\n\nSaya telah mengirim formulir pemesanan custom apparel.\n\nNomor Pesanan:\n{$orderCode}\n\nNama:\n{$namaPemesan}\n\nMohon informasi tahap selanjutnya.";
-        $waUrl = 'https://wa.me/' . trim((string) $waNumber) . '?text=' . urlencode($waMessage);
+        $waNumber = preg_replace('/[^0-9]/', '', (string) Setting::getValue('whatsapp_number', '6281234567890')) ?: '6281234567890';
+        $formattedTotal = 'Rp ' . number_format(round($totalTagihan, 0), 0, ',', '.');
 
-        view('custom-order.success', compact('orderCode', 'namaPemesan', 'waUrl'));
+        $messageLines = [
+            'Halo Admin EIGHTEEN,',
+            '',
+            'Saya telah mengirim formulir pemesanan custom apparel.',
+            '',
+            "Nomor Pesanan: {$orderCode}",
+            "Nama Pemesan: {$namaPemesan}",
+        ];
+        if ($namaPesanan !== '') {
+            $messageLines[] = "Nama Pesanan/Tim: {$namaPesanan}";
+        }
+        if ($totalQty > 0) {
+            $messageLines[] = "Total Kuantitas: {$totalQty} pcs";
+        }
+        if ($totalTagihan > 0) {
+            $messageLines[] = "Estimasi Total Tagihan: {$formattedTotal}";
+        }
+        $messageLines[] = '';
+        $messageLines[] = 'Mohon informasi untuk tahap review desain dan pembayaran DP. Terima kasih.';
+
+        $waUrl = 'https://wa.me/' . $waNumber . '?text=' . urlencode(implode("\n", $messageLines));
+
+        view('custom-order.success', compact(
+            'orderCode',
+            'namaPemesan',
+            'namaPesanan',
+            'totalQty',
+            'totalTagihan',
+            'itemsSummary',
+            'waUrl'
+        ));
+    }
+
+    /**
+     * Decode items_json, enforce standard sizes (S, M, L, XL, XXL only), and normalize fields.
+     *
+     * @return array<int, array<string, mixed>>
+     * @throws InvalidArgumentException
+     */
+    private function parseAndValidateItems(string $itemsJson): array
+    {
+        $decoded = json_decode($itemsJson, true);
+        if (!is_array($decoded) || count($decoded) < 1) {
+            throw new InvalidArgumentException('Rincian item pesanan wajib diisi minimal 1 item.');
+        }
+
+        if (count($decoded) > 50) {
+            throw new InvalidArgumentException('Maksimal 50 varian item dalam satu formulir pesanan.');
+        }
+
+        $allowedSizes = PricingService::DEFAULT_SIZES;
+        $sanitized = [];
+
+        foreach (array_values($decoded) as $idx => $rawItem) {
+            $itemNum = $idx + 1;
+            if (!is_array($rawItem)) {
+                throw new InvalidArgumentException("Item #{$itemNum}: Format data item tidak valid.");
+            }
+
+            $rawSizes = $rawItem['sizes'] ?? null;
+            if (!is_array($rawSizes) || count($rawSizes) < 1) {
+                throw new InvalidArgumentException("Item #{$itemNum}: Rincian ukuran (S, M, L, XL, XXL) minimal 1 pcs wajib diisi.");
+            }
+
+            $aggregatedSizes = [];
+            $itemQty = 0;
+
+            foreach ($rawSizes as $sizeKey => $entry) {
+                if (is_array($entry)) {
+                    $label = strtoupper(trim((string) ($entry['size_label'] ?? $entry['size'] ?? '')));
+                    $qtyRaw = $entry['quantity'] ?? 0;
+                } else {
+                    $label = strtoupper(trim((string) $sizeKey));
+                    $qtyRaw = $entry;
+                }
+
+                if ($qtyRaw === '' || $qtyRaw === null) {
+                    $qtyRaw = 0;
+                }
+
+                if (filter_var($qtyRaw, FILTER_VALIDATE_INT) === false) {
+                    throw new InvalidArgumentException("Item #{$itemNum}: Jumlah untuk ukuran '{$label}' harus berupa bilangan bulat.");
+                }
+
+                $qty = (int) $qtyRaw;
+                if ($qty < 0) {
+                    throw new InvalidArgumentException("Item #{$itemNum}: Jumlah untuk ukuran '{$label}' tidak boleh negatif.");
+                }
+                if ($qty === 0) {
+                    continue;
+                }
+
+                if (!in_array($label, $allowedSizes, true)) {
+                    throw new InvalidArgumentException(
+                        "Item #{$itemNum}: Ukuran '{$label}' tidak tersedia. Gunakan hanya ukuran standar (S, M, L, XL, XXL)."
+                    );
+                }
+
+                $aggregatedSizes[$label] = ($aggregatedSizes[$label] ?? 0) + $qty;
+                $itemQty += $qty;
+            }
+
+            if ($itemQty < 1) {
+                throw new InvalidArgumentException("Item #{$itemNum}: Jumlah total item minimal 1 pcs pada ukuran S, M, L, XL, atau XXL.");
+            }
+
+            // Preserve canonical size order S, M, L, XL, XXL
+            $normalizedSizes = [];
+            foreach ($allowedSizes as $sz) {
+                if (!empty($aggregatedSizes[$sz])) {
+                    $normalizedSizes[] = [
+                        'size_label' => $sz,
+                        'quantity'   => (int) $aggregatedSizes[$sz],
+                    ];
+                }
+            }
+
+            $specNotes = isset($rawItem['spec_notes']) ? trim((string) $rawItem['spec_notes']) : '';
+            if (mb_strlen($specNotes) > 1000) {
+                $specNotes = mb_substr($specNotes, 0, 1000);
+            }
+
+            $sanitized[] = [
+                'package_code'  => strtolower(trim((string) ($rawItem['package_code'] ?? ''))),
+                'print_type'    => strtolower(trim((string) ($rawItem['print_type'] ?? ''))),
+                'material_type' => trim((string) ($rawItem['material_type'] ?? '')),
+                'material_name' => trim((string) ($rawItem['material_name'] ?? '')),
+                'logo_type'     => strtolower(trim((string) ($rawItem['logo_type'] ?? 'none'))),
+                'collar_type'   => strtolower(trim((string) ($rawItem['collar_type'] ?? 'none'))),
+                'has_button'    => $rawItem['has_button'] ?? false,
+                'quantity'      => $itemQty,
+                'sizes'         => $normalizedSizes,
+                'spec_notes'    => $specNotes !== '' ? $specNotes : null,
+            ];
+        }
+
+        return $sanitized;
+    }
+
+    private function findOrCreateCustomer(
+        string $namaPemesan,
+        string $noWa,
+        ?string $email,
+        ?string $instansi,
+        ?string $kota
+    ): Customer {
+        $conditions = [];
+        $params = [];
+
+        $phoneCandidates = $this->normalizePhoneCandidates($noWa);
+        if (!empty($phoneCandidates)) {
+            $placeholders = implode(', ', array_fill(0, count($phoneCandidates), '?'));
+            $conditions[] = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '-', ''), '+', ''), '.', ''), '(', ''), ')', '') IN ({$placeholders})";
+            foreach ($phoneCandidates as $candidate) {
+                $params[] = $candidate;
+            }
+        }
+
+        $conditions[] = 'TRIM(COALESCE(phone, \'\')) = ?';
+        $params[] = $noWa;
+
+        if ($email !== null && $email !== '') {
+            $conditions[] = 'LOWER(TRIM(COALESCE(email, \'\'))) = ?';
+            $params[] = strtolower($email);
+        }
+
+        $whereSql = implode(' OR ', $conditions);
+        $custRow = Database::fetch(
+            "SELECT * FROM customers WHERE deleted_at IS NULL AND ({$whereSql}) ORDER BY id ASC LIMIT 1",
+            $params
+        );
+
+        if ($custRow) {
+            return Customer::hydrate($custRow);
+        }
+
+        return Customer::create([
+            'company_name'   => $instansi ?: ('Personal - ' . $namaPemesan),
+            'contact_person' => $namaPemesan,
+            'phone'          => $noWa,
+            'email'          => $email,
+            'city'           => $kota,
+            'address'        => '-',
+        ]);
+    }
+
+    /**
+     * Build canonical digit-only Indonesian phone variants (08xx <-> 628xx) for duplicate matching.
+     *
+     * @return array<int, string>
+     */
+    private function normalizePhoneCandidates(string $rawPhone): array
+    {
+        $digits = preg_replace('/[^0-9]/', '', trim($rawPhone)) ?? '';
+        if ($digits === '') {
+            return [];
+        }
+
+        $candidates = [$digits];
+        if (str_starts_with($digits, '0') && strlen($digits) >= 8) {
+            $candidates[] = '62' . substr($digits, 1);
+        } elseif (str_starts_with($digits, '62') && strlen($digits) >= 9) {
+            $candidates[] = '0' . substr($digits, 2);
+        }
+
+        return array_values(array_unique($candidates));
     }
 }

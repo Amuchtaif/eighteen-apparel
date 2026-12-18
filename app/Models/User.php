@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\RbacService;
 use Core\Model;
 
 class User extends Model
@@ -9,12 +10,13 @@ class User extends Model
     protected static string $table = 'users';
     protected static bool $softDeletes = true;
     protected static array $fillable = [
-        'role_id', 'name', 'email', 'phone', 'password', 'is_active', 'last_login_at',
+        'role_id', 'name', 'email', 'phone', 'password', 'is_active', 'is_full_access', 'last_login_at',
     ];
     protected static array $hidden = ['password', 'remember_token'];
     protected static array $casts = [
         'email_verified_at' => 'datetime',
         'is_active' => 'boolean',
+        'is_full_access' => 'boolean',
         'last_login_at' => 'datetime',
     ];
 
@@ -33,10 +35,40 @@ class User extends Model
 
     public function hasRole(string|array $roles): bool
     {
-        $roleName = $this->role?->name;
+        $userRoles = RbacService::getUserRoleNames($this);
         if (is_array($roles)) {
-            return in_array($roleName, $roles, true);
+            foreach ($roles as $r) {
+                if (in_array($r, $userRoles, true)) {
+                    return true;
+                }
+            }
+            return false;
         }
-        return $roleName === $roles;
+        return in_array($roles, $userRoles, true);
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return RbacService::isSuperAdmin($this);
+    }
+
+    public function isFullAccess(): bool
+    {
+        return RbacService::isFullAccess($this);
+    }
+
+    public function can(string $permission): bool
+    {
+        return RbacService::can($this, $permission);
+    }
+
+    public function canAny(array $permissions): bool
+    {
+        return RbacService::canAny($this, $permissions);
+    }
+
+    public function canAccessAdminPanel(): bool
+    {
+        return RbacService::canAccessAdminPanel($this);
     }
 }

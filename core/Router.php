@@ -216,11 +216,46 @@ class Router
                 Response::redirect(self::route('login'));
             }
             $user = Auth::user();
-            if (!$user->is_active || !$user->hasRole($roles)) {
+            if (!$user->is_active || (!$user->hasRole($roles) && !$user->isFullAccess())) {
                 if ($request->expectsJson()) {
                     Response::json(['message' => 'Unauthorized role.'], 403);
                 }
-                Response::abort(403, 'Unauthorized action.');
+                Response::abort(403, 'Anda tidak memiliki akses untuk halaman ini.');
+            }
+            return;
+        }
+
+        if ($mw === 'admin.panel') {
+            if (!Auth::check()) {
+                if ($request->expectsJson()) {
+                    Response::json(['message' => 'Unauthenticated.'], 401);
+                }
+                Response::redirect(self::route('login'));
+            }
+            $user = Auth::user();
+            if (!$user->is_active || !$user->canAccessAdminPanel()) {
+                if ($request->expectsJson()) {
+                    Response::json(['message' => 'Akses panel admin ditolak.'], 403);
+                }
+                Response::abort(403, 'Anda tidak memiliki izin mengakses panel operasional.');
+            }
+            return;
+        }
+
+        if (str_starts_with($mw, 'perm:')) {
+            $perms = explode('|', substr($mw, 5));
+            if (!Auth::check()) {
+                if ($request->expectsJson()) {
+                    Response::json(['message' => 'Unauthenticated.'], 401);
+                }
+                Response::redirect(self::route('login'));
+            }
+            $user = Auth::user();
+            if (!$user->is_active || !$user->canAny($perms)) {
+                if ($request->expectsJson()) {
+                    Response::json(['message' => 'Forbidden: Anda tidak memiliki izin (' . implode(' / ', $perms) . ').'], 403);
+                }
+                Response::abort(403, 'Akses ditolak: Anda tidak memiliki izin untuk melakukan tindakan ini.');
             }
             return;
         }
@@ -230,8 +265,16 @@ class Router
                 Response::redirect(self::route('login'));
             }
             $user = Auth::user();
-            $adminRoles = config('roles.admin_roles', ['Owner', 'Super Admin']);
-            if (!$user->role || !in_array($user->role->name, $adminRoles, true)) {
+            if (!$user->canAccessAdminPanel()) {
+                Response::redirect(self::route('employee.dashboard'));
+            }
+            if (!$user->isSuperAdmin() && !$user->isFullAccess() && !$user->hasRole(['Owner'])) {
+                if ($user->can('production.view')) {
+                    Response::redirect(self::route('production.monitoring'));
+                }
+                if ($user->can('orders.view')) {
+                    Response::redirect(self::route('orders.index'));
+                }
                 Response::redirect(self::route('employee.dashboard'));
             }
             return;

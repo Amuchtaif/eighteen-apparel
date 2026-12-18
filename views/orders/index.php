@@ -10,13 +10,21 @@
             <h1 class="text-2xl font-extrabold text-[#111827] tracking-tight">Pesanan Produksi Custom Apparel</h1>
             <p class="text-sm text-[#4B5563] mt-1">Lacak tahapan manufaktur, file personalisasi, dan alur kerja pesanan.</p>
         </div>
-        <div>
-            <button @click="openCreate()" type="button" class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-bold text-white bg-[#005BB5] rounded-lg shadow-sm hover:bg-[#004891] transition-colors">
-                <svg class="mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                </svg>
-                Buat Pesanan
-            </button>
+        <div class="flex flex-wrap items-center gap-2.5">
+            <?php if (can_any(['pricing.view', 'pricing.manage'])): ?>
+                <a href="<?= e(url('/pricing')) ?>" class="inline-flex items-center justify-center px-3.5 py-2.5 text-sm font-semibold text-[#111827] bg-white border border-gray-300 rounded-lg shadow-sm hover:bg-gray-50 transition-colors">
+                    <i class="fa-solid fa-tags mr-2 text-xs text-[#005BB5]" aria-hidden="true"></i>
+                    Master Harga
+                </a>
+            <?php endif; ?>
+            <?php if (can('orders.create')): ?>
+                <a href="<?= e(route('orders.create')) ?>" class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-bold text-white bg-[#005BB5] rounded-lg shadow-sm hover:bg-[#004891] transition-colors">
+                    <svg class="mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                    </svg>
+                    Buat Pesanan
+                </a>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -72,20 +80,83 @@
                                 <?php endif; ?>
                             </td>
                             <td class="px-6 py-4">
-                                <div class="font-medium text-[#111827]"><?= e($order->nama_team ?? '-') ?></div>
-                                <?php if ($order->customer): ?>
+                                <div class="font-medium text-[#111827]"><?= e($order->nama_team ?: '-') ?></div>
+                                <?php
+                                    $snap = $order->customer_snapshot;
+                                    $custName = is_array($snap) && !empty($snap['company_name'])
+                                        ? $snap['company_name']
+                                        : ($order->customer->company_name ?? null);
+                                    $custPic = is_array($snap) && array_key_exists('contact_person', $snap)
+                                        ? ($snap['contact_person'] ?: '-')
+                                        : ($order->customer->contact_person ?? '-');
+                                ?>
+                                <?php if ($custName): ?>
                                     <div class="text-xs text-[#4B5563] mt-0.5 font-semibold">
-                                        <?= e($order->customer->company_name) ?> (<?= e($order->customer->contact_person ?? '-') ?>)
+                                        <?= e($custName) ?> (<?= e($custPic) ?>)
                                     </div>
                                 <?php endif; ?>
                             </td>
                             <td class="px-6 py-4">
-                                <div class="text-[#111827] font-semibold"><?= e($order->jenis_apparel ?? '-') ?></div>
-                                <div class="text-xs text-[#4B5563] mt-0.5">Bahan: <?= e($order->bahan ?? '-') ?></div>
+                                <?php $ordItems = $order->items; ?>
+                                <?php if (!empty($ordItems)): ?>
+                                    <?php $firstIt = $ordItems[0]; ?>
+                                    <div class="text-[#111827] font-semibold">
+                                        <?= e($firstIt->print_type === 'full_print' ? 'Full Print' : 'Half Print') ?> &middot; <?= e($firstIt->material_name) ?>
+                                        <span class="text-[11px] font-normal text-[#4B5563]">(Tipe <?= e($firstIt->material_type) ?>)</span>
+                                    </div>
+                                    <div class="text-xs text-[#4B5563] mt-0.5 flex flex-wrap items-center gap-1.5">
+                                        <?php if ($firstIt->logo_type && $firstIt->logo_type !== 'none'): ?>
+                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                                                Logo <?= e(ucfirst($firstIt->logo_type)) ?>
+                                            </span>
+                                        <?php endif; ?>
+                                        <?php if ($firstIt->collar_type && $firstIt->collar_type !== 'none'): ?>
+                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-semibold">
+                                                <?= e(ucwords(str_replace('_', ' ', $firstIt->collar_type))) ?>
+                                            </span>
+                                        <?php endif; ?>
+                                        <?php if ($firstIt->has_button): ?>
+                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-[#005BB5] text-[10px] font-semibold">
+                                                +Kancing
+                                            </span>
+                                        <?php endif; ?>
+                                        <?php if (count($ordItems) > 1): ?>
+                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[#005BB5]/10 text-[#005BB5] text-[10px] font-bold">
+                                                +<?= e(count($ordItems) - 1) ?> item lain
+                                            </span>
+                                        <?php endif; ?>
+                                    </div>
+                                <?php else: ?>
+                                    <div class="text-[#111827] font-semibold"><?= e($order->jenis_apparel ?? '-') ?></div>
+                                    <div class="text-xs text-[#4B5563] mt-0.5">Bahan: <?= e($order->bahan ?? '-') ?></div>
+                                <?php endif; ?>
                             </td>
-                            <td class="px-6 py-4 text-center font-medium text-[#111827]"><?= e(number_format($order->qty_esti)) ?></td>
-                            <td class="px-6 py-4 text-[#4B5563] font-semibold"><?= e($order->package->name ?? '-') ?></td>
-                            <td class="px-6 py-4 font-semibold text-[#111827] text-right">Rp <?= e(number_format($order->total_tagihan, 0, ',', '.')) ?></td>
+                            <td class="px-6 py-4 text-center font-semibold text-[#111827] tabular-nums whitespace-nowrap"><?= e(number_format($order->qty_esti)) ?> <span class="text-xs font-normal text-[#4B5563]">pcs</span></td>
+                            <td class="px-6 py-4">
+                                <?php if (!empty($ordItems)): ?>
+                                    <?php
+                                        $uniquePkgs = [];
+                                        foreach ($ordItems as $oi) {
+                                            $uniquePkgs[$oi->package_code] = $oi->package_name;
+                                        }
+                                    ?>
+                                    <div class="flex flex-wrap gap-1">
+                                        <?php foreach ($uniquePkgs as $pCode => $pName): ?>
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold border <?= $pCode === 'gold' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-slate-100 text-slate-700 border-slate-200' ?>">
+                                                <?= e($pName) ?>
+                                            </span>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php else: ?>
+                                    <span class="text-[#4B5563] font-semibold"><?= e($order->package->name ?? '-') ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="px-6 py-4 text-right whitespace-nowrap tabular-nums">
+                                <div class="font-bold text-[#111827]">Rp <?= e(number_format($order->total_tagihan, 0, ',', '.')) ?></div>
+                                <?php if ((float) $order->sisa_tagihan > 0): ?>
+                                    <div class="text-[11px] font-medium text-rose-600 mt-0.5">Sisa: Rp <?= e(number_format($order->sisa_tagihan, 0, ',', '.')) ?></div>
+                                <?php endif; ?>
+                            </td>
                             <td class="px-6 py-4 text-center">
                                 <?php
                                     $paymentBadgeClass = match ($order->status_pembayaran) {
@@ -102,13 +173,15 @@
                             <td class="px-6 py-4 text-center">
                                 <?php
                                     $prodBadgeColor = match ($order->status_produksi) {
-                                        'Antrian' => 'bg-gray-100 text-gray-800 border-gray-200',
-                                        'Print' => 'bg-blue-50 text-blue-800 border-blue-200',
+                                        'Antrian', 'Menunggu Review', 'Input Pesanan' => 'bg-gray-100 text-gray-800 border-gray-200',
+                                        'Desain' => 'bg-sky-50 text-sky-800 border-sky-200',
+                                        'Layouting dan Verifikasi Data' => 'bg-indigo-50 text-indigo-800 border-indigo-200',
+                                        'Print', 'Print Sublime' => 'bg-blue-50 text-blue-800 border-blue-200',
                                         'Press' => 'bg-purple-50 text-purple-800 border-purple-200',
                                         'Pola' => 'bg-orange-50 text-orange-800 border-orange-200',
                                         'Jahit' => 'bg-yellow-50 text-yellow-800 border-yellow-200',
-                                        'Finish' => 'bg-green-50 text-green-800 border-green-200',
-                                        'Siap Kirim' => 'bg-emerald-50 text-emerald-800 border-emerald-200',
+                                        'Finish', 'Finishing dan QC' => 'bg-green-50 text-green-800 border-green-200',
+                                        'Siap Kirim', 'Pengiriman atau Pickup' => 'bg-emerald-50 text-emerald-800 border-emerald-200',
                                         'Selesai' => 'bg-teal-50 text-teal-800 border-teal-200',
                                         default => 'bg-gray-100 text-gray-800 border-gray-200'
                                     };
@@ -139,12 +212,14 @@
                                    title="Detail Pesanan">
                                     <i class="fa-solid fa-eye text-xs"></i>
                                 </a>
-                                <button type="button" @click="openEdit(<?= e($order->id) ?>)" 
-                                   class="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-blue-50 text-[#005BB5] hover:bg-blue-100 hover:text-blue-700 transition-colors"
-                                   title="Ubah Pesanan">
-                                    <i class="fa-solid fa-pen text-xs"></i>
-                                </button>
-                                <?php if ($order->status_produksi !== 'Selesai'): ?>
+                                <?php if (can('orders.edit')): ?>
+                                    <button type="button" @click="openEdit(<?= e($order->id) ?>)" 
+                                       class="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-blue-50 text-[#005BB5] hover:bg-blue-100 hover:text-blue-700 transition-colors"
+                                       title="Ubah Pesanan">
+                                        <i class="fa-solid fa-pen text-xs"></i>
+                                    </button>
+                                <?php endif; ?>
+                                <?php if ($order->status_produksi !== 'Selesai' && can('orders.delete')): ?>
                                     <button type="button" @click="confirmDelete(<?= e($order->id) ?>, '<?= e($order->kode_order) ?>')"
                                             class="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 hover:text-red-700 transition-colors"
                                             title="Hapus Pesanan">
@@ -215,7 +290,7 @@
                                     },
                                     get selectedText() {
                                         const c = customersList.find(i => i.id == formData.customer_id);
-                                        if (!c) return 'â€” Pilih Pelanggan â€”';
+                                        if (!c) return '— Pilih Pelanggan —';
                                         return c.company_name + ' (' + (c.contact_person || '-') + ')';
                                     }
                                 }" @click.outside="open = false">
@@ -245,7 +320,7 @@
                                         <div class="flex-1 overflow-y-auto overscroll-contain py-1">
                                             <button type="button" @click="formData.customer_id = ''; open = false; search = '';"
                                                     class="w-full text-left px-4 py-2 text-xs font-semibold text-gray-500 hover:bg-slate-50 transition-colors">
-                                                â€” Pilih Pelanggan â€”
+                                                — Pilih Pelanggan —
                                             </button>
                                             <template x-for="cust in filteredCustomers" :key="cust.id">
                                                 <button type="button"
@@ -253,7 +328,7 @@
                                                         :class="formData.customer_id == cust.id ? 'bg-blue-50 text-[#005BB5] font-bold' : 'text-[#111827] hover:bg-slate-50'"
                                                         class="w-full text-left px-4 py-2.5 text-xs transition-colors flex flex-col space-y-0.5">
                                                     <span class="font-semibold" x-text="cust.company_name"></span>
-                                                    <span class="text-[10px] text-[#4B5563]" x-text="(cust.contact_person || '-') + ' â€¢ ' + (cust.phone || '-')"></span>
+                                                    <span class="text-[10px] text-[#4B5563]" x-text="(cust.contact_person || '-') + ' • ' + (cust.phone || '-')"></span>
                                                 </button>
                                             </template>
                                             <div x-show="filteredCustomers.length === 0" class="px-4 py-3 text-center text-xs text-slate-400">
@@ -309,7 +384,7 @@
                             <select x-model="formData.package_id"
                                     class="w-full px-4 py-2.5 bg-white border rounded-lg text-sm text-[#111827] focus:outline-none focus:ring-2 transition-all"
                                     :class="errors.package_id ? 'border-red-400 focus:ring-red-400' : 'border-gray-500 focus:ring-[#005BB5]'">
-                                <option value="">â€” Pilih Paket â€”</option>
+                                <option value="">— Pilih Paket —</option>
                                 <template x-for="pkg in packagesList" :key="pkg.id">
                                     <option :value="pkg.id" x-text="pkg.name"></option>
                                 </template>
@@ -319,16 +394,20 @@
                         <div>
                             <label class="block text-sm font-semibold text-[#111827] mb-1.5">Status Produksi</label>
                             <select x-model="formData.status_produksi"
-                                    class="w-full px-4 py-2.5 bg-white border rounded-lg text-sm text-[#111827] focus:outline-none focus:ring-2 transition-all border-gray-500 focus:ring-[#005BB5]"
+                                    class="w-full px-4 py-2.5 bg-white border rounded-lg text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 transition-all border-gray-500 focus:ring-[#005BB5]"
                                     :disabled="!editId">
-                                <option value="Antrian">Antrian</option>
-                                <option value="Print">Print</option>
+                                <option value="Input Pesanan">Input Pesanan</option>
+                                <option value="Desain">Desain</option>
+                                <option value="Layouting dan Verifikasi Data">Layouting dan Verifikasi Data</option>
+                                <option value="Print Sublime">Print Sublime</option>
                                 <option value="Press">Press</option>
                                 <option value="Pola">Pola</option>
                                 <option value="Jahit">Jahit</option>
-                                <option value="Finish">Finish</option>
-                                <option value="Siap Kirim">Siap Kirim</option>
+                                <option value="Finishing dan QC">Finishing dan QC</option>
+                                <option value="Pengiriman atau Pickup">Pengiriman atau Pickup</option>
                                 <option value="Selesai">Selesai</option>
+                                <option value="Antrian">Antrian (Legacy)</option>
+                                <option value="Menunggu Review">Menunggu Review (Legacy)</option>
                             </select>
                             <div x-show="errors.status_produksi" class="text-xs text-red-600 mt-1 font-medium" x-text="errors.status_produksi"></div>
                         </div>

@@ -3,7 +3,7 @@
 <?php \Core\View::section('title', "Faktur {$invoice->invoice_number} - Eighteen ERP"); ?>
 
 <?php \Core\View::section('content'); ?>
-<div class="max-w-4xl mx-auto space-y-8">
+<div class="max-w-4xl mx-auto space-y-8" x-data="{ pdfPreviewOpen: false }">
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="flex items-center space-x-3">
@@ -12,12 +12,18 @@
                     <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                 </svg>
             </a>
+            <img src="<?= e(asset('assets/images/android-chrome-192x192.png')) ?>" alt="Logo EIGHTEEN" class="h-10 w-10 rounded-lg border border-gray-200 bg-white p-1 object-contain shrink-0">
             <div>
                 <h1 class="text-2xl font-extrabold text-[#111827] tracking-tight">Detail Faktur</h1>
-                <p class="text-sm text-[#4B5563] mt-1">Nomor faktur: <span class="font-mono font-bold text-[#005BB5]"><?= e($invoice->invoice_number) ?></span>.</p>
+                <p class="text-sm text-[#4B5563] mt-0.5">Nomor faktur: <span class="font-mono font-bold text-[#005BB5]"><?= e($invoice->invoice_number) ?></span></p>
             </div>
         </div>
-        <div>
+        <div class="flex flex-wrap items-center gap-2.5">
+            <button type="button" @click="pdfPreviewOpen = true"
+               class="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#005BB5] rounded-lg shadow-sm hover:bg-[#004891] transition-colors">
+                <i class="fa-solid fa-file-pdf text-xs" aria-hidden="true"></i>
+                <span>Preview &amp; Download PDF</span>
+            </button>
             <?php if ($invoice->status !== 'paid'): ?>
                 <a href="<?= e(route('payments.index', ['invoice_id' => $invoice->id])) ?>" class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-bold text-white bg-emerald-600 rounded-lg shadow-sm hover:bg-emerald-700 transition-colors">
                     Catat Pembayaran
@@ -25,6 +31,58 @@
             <?php endif; ?>
         </div>
     </div>
+
+    <!-- PDF Preview Modal (Preview dulu, lalu tombol Download) -->
+    <template x-teleport="body">
+        <div x-show="pdfPreviewOpen" x-cloak
+             role="dialog" aria-modal="true" aria-labelledby="show-pdf-preview-title"
+             @keydown.escape.window="pdfPreviewOpen = false"
+             class="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-5 bg-slate-900/65 backdrop-blur-sm"
+             x-transition:enter="transition ease-out duration-200" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
+             x-transition:leave="transition ease-in duration-150" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
+             @click.self="pdfPreviewOpen = false">
+            <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-5xl h-[90dvh] flex flex-col overflow-hidden">
+                <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-200 bg-white flex-shrink-0">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <img src="<?= e(asset('assets/images/android-chrome-192x192.png')) ?>" alt="Logo EIGHTEEN" class="h-8 w-8 rounded-lg border border-gray-200 object-contain shrink-0 bg-white p-0.5">
+                        <div class="min-w-0">
+                            <h3 id="show-pdf-preview-title" class="text-sm sm:text-base font-bold text-[#111827] truncate">
+                                Pratinjau Faktur <span class="font-mono text-[#005BB5]"><?= e($invoice->invoice_number) ?></span>
+                            </h3>
+                            <p class="text-[11px] text-[#4B5563]">Periksa dokumen faktur sebelum mengunduh berkas PDF.</p>
+                        </div>
+                    </div>
+                    <button @click="pdfPreviewOpen = false" type="button" aria-label="Tutup pratinjau PDF"
+                            class="h-9 w-9 rounded-lg text-[#4B5563] hover:text-[#111827] hover:bg-gray-100 flex items-center justify-center shrink-0 transition-colors">
+                        <i class="fa-solid fa-xmark text-base" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div class="flex-1 min-h-0 bg-slate-100">
+                    <template x-if="pdfPreviewOpen">
+                        <iframe src="<?= e(route('invoices.pdf', $invoice->id)) ?>" title="Pratinjau Dokumen Faktur PDF" class="w-full h-full border-0"></iframe>
+                    </template>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-gray-200 bg-[#FAFAFA] flex-shrink-0">
+                    <a href="<?= e(route('invoices.pdf', $invoice->id)) ?>" target="_blank" rel="noopener noreferrer"
+                       class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4B5563] hover:text-[#005BB5] transition-colors">
+                        <i class="fa-solid fa-arrow-up-right-from-square text-[11px]" aria-hidden="true"></i>
+                        <span>Buka di Tab Baru</span>
+                    </a>
+                    <div class="flex items-center gap-2.5">
+                        <button @click="pdfPreviewOpen = false" type="button"
+                                class="px-4 py-2 text-sm font-semibold text-[#111827] bg-white border border-gray-500 rounded-lg hover:bg-gray-50 transition-colors">
+                            Tutup
+                        </button>
+                        <a href="<?= e(route('invoices.pdf', ['id' => $invoice->id, 'download' => 1])) ?>"
+                           class="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg transition-colors shadow-sm">
+                            <i class="fa-solid fa-download text-xs" aria-hidden="true"></i>
+                            <span>Download PDF</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </template>
 
     <!-- Details Card -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-8">

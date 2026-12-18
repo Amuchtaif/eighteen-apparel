@@ -77,14 +77,17 @@
                             <span class="text-[#4B5563] block">Status Produksi Saat Ini</span>
                             <?php
                                 $prodBadgeColor = match ($order->status_produksi) {
-                                    'Antrian' => 'bg-gray-100 text-gray-800 border-gray-200',
-                                    'Print' => 'bg-blue-50 text-blue-800 border-blue-200',
+                                    'Antrian', 'Input Pesanan' => 'bg-gray-100 text-gray-800 border-gray-200',
+                                    'Desain' => 'bg-sky-50 text-sky-800 border-sky-200',
+                                    'Layouting dan Verifikasi Data' => 'bg-indigo-50 text-indigo-800 border-indigo-200',
+                                    'Print', 'Print Sublime' => 'bg-blue-50 text-blue-800 border-blue-200',
                                     'Press' => 'bg-purple-50 text-purple-800 border-purple-200',
                                     'Pola' => 'bg-orange-50 text-orange-800 border-orange-200',
                                     'Jahit' => 'bg-yellow-50 text-yellow-800 border-yellow-200',
-                                    'Finish' => 'bg-green-50 text-green-800 border-green-200',
-                                    'Siap Kirim' => 'bg-emerald-50 text-emerald-800 border-emerald-200',
+                                    'Finish', 'Finishing dan QC' => 'bg-green-50 text-green-800 border-green-200',
+                                    'Siap Kirim', 'Pengiriman atau Pickup' => 'bg-emerald-50 text-emerald-800 border-emerald-200',
                                     'Selesai' => 'bg-teal-50 text-teal-800 border-teal-200',
+                                    'Dibatalkan' => 'bg-red-50 text-red-700 border-red-200',
                                     default => 'bg-gray-100 text-gray-800 border-gray-200'
                                 };
                             ?>
@@ -117,6 +120,18 @@
                 </div>
 
                 <!-- Customer info card -->
+                <?php
+                    $customerSnapshot = null;
+                    $rawCustomerSnapshot = $order->getRawAttribute('customer_snapshot');
+                    if (is_string($rawCustomerSnapshot) && $rawCustomerSnapshot !== '') {
+                        $decodedSnap = json_decode($rawCustomerSnapshot, true);
+                        if (is_array($decodedSnap)) {
+                            $customerSnapshot = $decodedSnap;
+                        }
+                    } elseif (is_array($rawCustomerSnapshot)) {
+                        $customerSnapshot = $rawCustomerSnapshot;
+                    }
+                ?>
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-4">
                     <h2 class="text-base font-bold text-[#111827] border-b border-gray-200 pb-3">Profil Klien</h2>
                     <?php if ($order->customer): ?>
@@ -139,7 +154,31 @@
                             </div>
                             <div>
                                 <span class="text-xs font-bold text-slate-400 block uppercase tracking-wider">Alamat</span>
-                                <span class="font-medium text-slate-800 block leading-snug"><?= e($order->customer->address) ?>, <?= e($order->customer->city) ?></span>
+                                <span class="font-medium text-slate-800 block leading-snug"><?= e($order->customer->address) ?><?= $order->customer->city ? ', ' . e($order->customer->city) : '' ?></span>
+                            </div>
+                        </div>
+                    <?php elseif ($customerSnapshot): ?>
+                        <div class="space-y-3 text-sm">
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-[#4B5563]">Snapshot Historis</span>
+                            <div>
+                                <span class="text-xs font-bold text-slate-400 block uppercase tracking-wider">Perusahaan</span>
+                                <span class="font-bold text-[#111827]"><?= e($customerSnapshot['company_name'] ?? '-') ?></span>
+                            </div>
+                            <div>
+                                <span class="text-xs font-bold text-slate-400 block uppercase tracking-wider">Narahubung</span>
+                                <span class="font-medium text-slate-800"><?= e($customerSnapshot['contact_person'] ?? '-') ?></span>
+                            </div>
+                            <div>
+                                <span class="text-xs font-bold text-slate-400 block uppercase tracking-wider">Telepon</span>
+                                <span class="font-medium text-slate-800"><?= e($customerSnapshot['phone'] ?? '-') ?></span>
+                            </div>
+                            <div>
+                                <span class="text-xs font-bold text-slate-400 block uppercase tracking-wider">Email</span>
+                                <span class="font-medium text-slate-800"><?= e($customerSnapshot['email'] ?? '-') ?></span>
+                            </div>
+                            <div>
+                                <span class="text-xs font-bold text-slate-400 block uppercase tracking-wider">Alamat</span>
+                                <span class="font-medium text-slate-800 block leading-snug"><?= e($customerSnapshot['address'] ?? '-') ?><?= !empty($customerSnapshot['city']) ? ', ' . e($customerSnapshot['city']) : '' ?></span>
                             </div>
                         </div>
                     <?php else: ?>
@@ -148,8 +187,23 @@
                 </div>
             </div>
 
-            <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-4">
-                <h2 class="text-base font-bold text-[#111827] border-b border-gray-200 pb-3">Detail Produksi & Biaya</h2>
+            <?php
+                $orderItems = method_exists($order, 'items')
+                    ? $order->items()
+                    : \App\Models\OrderItem::where('order_id', $order->id);
+                $subtotalItems = (float) ($order->subtotal_items ?? 0);
+                if ($subtotalItems <= 0 && !empty($orderItems)) {
+                    foreach ($orderItems as $it) {
+                        $subtotalItems += (float) ($it->subtotal ?? 0);
+                    }
+                }
+                $discountAmount = (float) ($order->discount_amount ?? 0);
+                $additionalFee = (float) ($order->additional_fee ?? 0);
+                $showFinancialBreakdown = !empty($orderItems) || $subtotalItems > 0 || $discountAmount > 0 || $additionalFee > 0;
+            ?>
+
+            <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-6">
+                <h2 class="text-base font-bold text-[#111827] border-b border-gray-200 pb-3">Detail Produksi &amp; Biaya</h2>
                 <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 text-sm">
                     <div>
                         <span class="text-[#4B5563] block font-bold uppercase tracking-wider text-xs">Paket Prioritas</span>
@@ -161,24 +215,167 @@
                     </div>
                     <div>
                         <span class="text-[#4B5563] block font-bold uppercase tracking-wider text-xs">Qty</span>
-                        <span class="font-semibold text-slate-800 text-base mt-1 block"><?= e(number_format($order->qty_esti)) ?> unit</span>
+                        <span class="font-semibold text-slate-800 text-base mt-1 block font-mono tabular-nums"><?= e(number_format($order->qty_esti)) ?> pcs</span>
                     </div>
                 </div>
 
+                <?php if (!empty($orderItems)): ?>
+                    <!-- Rincian Item & Ukuran Snapshot -->
+                    <div class="pt-4 border-t border-gray-200 space-y-3">
+                        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                            <h3 class="text-sm font-bold text-[#111827]">Rincian Item &amp; Ukuran (Snapshot Harga Historis)</h3>
+                            <span class="text-xs text-[#4B5563] font-mono tabular-nums"><?= e(count($orderItems)) ?> baris varian</span>
+                        </div>
+                        <div class="overflow-x-auto border border-gray-200 rounded-xl">
+                            <table class="min-w-full divide-y divide-gray-200 text-left text-xs">
+                                <thead class="bg-[#FAFAFA]">
+                                    <tr class="text-[#4B5563] uppercase tracking-wider font-semibold">
+                                        <th class="px-4 py-3">Paket &amp; Print</th>
+                                        <th class="px-4 py-3">Bahan &amp; Spesifikasi</th>
+                                        <th class="px-4 py-3">Rincian Ukuran</th>
+                                        <th class="px-4 py-3 text-right">Harga / pcs</th>
+                                        <th class="px-4 py-3 text-center">Qty</th>
+                                        <th class="px-4 py-3 text-right">Subtotal</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-gray-200 bg-white">
+                                    <?php foreach ($orderItems as $item): ?>
+                                        <?php
+                                            $itemSizes = $item->sizes();
+                                            $printLabel = match (strtolower((string) $item->print_type)) {
+                                                'half_print', 'half print' => 'Half Print',
+                                                'full_print', 'full print' => 'Full Print',
+                                                default => ucwords(str_replace('_', ' ', (string) $item->print_type)),
+                                            };
+                                            $matTypeLabel = match (strtolower((string) $item->material_type)) {
+                                                'type_a', 'tipe_a', 'a' => 'Tipe A',
+                                                'type_b', 'tipe_b', 'b' => 'Tipe B',
+                                                default => strtoupper(str_replace('_', ' ', (string) $item->material_type)),
+                                            };
+                                            $logoLabel = match (strtolower((string) $item->logo_type)) {
+                                                'logo_bordir', 'bordir' => 'Logo Bordir',
+                                                'logo_rubber', 'rubber' => 'Logo Rubber',
+                                                'logo_none', 'none', '' => null,
+                                                default => ucwords(str_replace('_', ' ', (string) $item->logo_type)),
+                                            };
+                                            $collarLabel = match (strtolower((string) ($item->collar_type ?? 'none'))) {
+                                                'collar_wangky_bahan', 'wangky_bahan' => 'Wangky Bahan',
+                                                'collar_wangky_rib', 'wangky_rib' => 'Wangky Rib',
+                                                'collar_wangky_rajut', 'wangky_rajut' => 'Wangky Rajut',
+                                                'collar_none', 'none', '' => null,
+                                                default => ucwords(str_replace('_', ' ', (string) $item->collar_type)),
+                                            };
+                                        ?>
+                                        <tr class="hover:bg-[#FAFAFA] align-top">
+                                            <td class="px-4 py-3 whitespace-nowrap">
+                                                <span class="inline-flex items-center px-2 py-0.5 rounded font-bold text-[11px] border <?= strtolower((string) $item->package_code) === 'gold' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-slate-100 text-[#111827] border-slate-200' ?>">
+                                                    <?= e($item->package_name) ?>
+                                                </span>
+                                                <div class="text-[#111827] font-semibold mt-1"><?= e($printLabel) ?></div>
+                                            </td>
+                                            <td class="px-4 py-3 space-y-1">
+                                                <div class="font-semibold text-[#111827]">
+                                                    <?= e($item->material_name) ?>
+                                                    <span class="text-[#4B5563] font-normal">(<?= e($matTypeLabel) ?>)</span>
+                                                </div>
+                                                <div class="flex flex-wrap gap-1">
+                                                    <?php if ($logoLabel): ?>
+                                                        <span class="px-2 py-0.5 rounded bg-blue-50 text-[#005BB5] border border-blue-100 text-[10px] font-semibold"><?= e($logoLabel) ?></span>
+                                                    <?php endif; ?>
+                                                    <?php if ($collarLabel): ?>
+                                                        <span class="px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-100 text-[10px] font-semibold">Kerah: <?= e($collarLabel) ?></span>
+                                                    <?php endif; ?>
+                                                    <?php if ($item->has_button): ?>
+                                                        <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100 text-[10px] font-semibold">+ Kancing</span>
+                                                    <?php endif; ?>
+                                                    <?php if (!empty($item->pattern_process)): ?>
+                                                        <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">Pola: <?= e(ucfirst((string) $item->pattern_process)) ?></span>
+                                                    <?php endif; ?>
+                                                </div>
+                                                <?php if (!empty($item->spec_notes)): ?>
+                                                    <p class="text-[11px] text-[#4B5563] italic"><?= e($item->spec_notes) ?></p>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td class="px-4 py-3">
+                                                <?php if (!empty($itemSizes)): ?>
+                                                    <div class="flex flex-wrap gap-1.5">
+                                                        <?php foreach ($itemSizes as $sz): ?>
+                                                            <?php if ((int) $sz['quantity'] > 0): ?>
+                                                                <span class="inline-flex items-center px-2 py-0.5 rounded bg-[#FAFAFA] border border-gray-200 font-mono tabular-nums text-[11px] font-semibold text-[#111827]">
+                                                                    <?= e($sz['size_label']) ?>: <?= e((int) $sz['quantity']) ?>
+                                                                </span>
+                                                            <?php endif; ?>
+                                                        <?php endforeach; ?>
+                                                    </div>
+                                                <?php else: ?>
+                                                    <span class="text-[#4B5563]">-</span>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td class="px-4 py-3 text-right whitespace-nowrap font-mono tabular-nums">
+                                                <div class="font-bold text-[#111827]">Rp <?= e(number_format((float) $item->unit_price, 0, ',', '.')) ?></div>
+                                                <div class="text-[10px] text-[#4B5563] mt-0.5 space-y-0.5">
+                                                    <div>Dasar: Rp <?= e(number_format((float) $item->base_price, 0, ',', '.')) ?></div>
+                                                    <?php if ((float) $item->material_fee > 0): ?>
+                                                        <div>+Bahan: Rp <?= e(number_format((float) $item->material_fee, 0, ',', '.')) ?></div>
+                                                    <?php endif; ?>
+                                                    <?php if ((float) $item->logo_fee > 0): ?>
+                                                        <div>+Logo: Rp <?= e(number_format((float) $item->logo_fee, 0, ',', '.')) ?></div>
+                                                    <?php endif; ?>
+                                                    <?php if ((float) $item->collar_fee > 0): ?>
+                                                        <div>+Kerah: Rp <?= e(number_format((float) $item->collar_fee, 0, ',', '.')) ?></div>
+                                                    <?php endif; ?>
+                                                    <?php if ((float) $item->button_fee > 0): ?>
+                                                        <div>+Kancing: Rp <?= e(number_format((float) $item->button_fee, 0, ',', '.')) ?></div>
+                                                    <?php endif; ?>
+                                                </div>
+                                            </td>
+                                            <td class="px-4 py-3 text-center font-mono tabular-nums font-bold text-[#111827] whitespace-nowrap">
+                                                <?= e(number_format((int) $item->quantity)) ?> pcs
+                                            </td>
+                                            <td class="px-4 py-3 text-right font-mono tabular-nums font-bold text-[#111827] whitespace-nowrap">
+                                                Rp <?= e(number_format((float) $item->subtotal, 0, ',', '.')) ?>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
                 <!-- Financial totals -->
                 <div class="flex justify-end pt-6 border-t border-gray-200">
-                    <div class="w-80 space-y-3 text-sm">
+                    <div class="w-full sm:w-96 space-y-2.5 text-sm">
+                        <?php if ($showFinancialBreakdown): ?>
+                            <div class="flex items-center justify-between text-[#4B5563]">
+                                <span>Subtotal Item</span>
+                                <span class="font-mono tabular-nums font-medium text-[#111827]">Rp <?= e(number_format($subtotalItems, 0, ',', '.')) ?></span>
+                            </div>
+                            <div class="flex items-center justify-between text-[#4B5563]">
+                                <span>Diskon</span>
+                                <span class="font-mono tabular-nums font-medium <?= $discountAmount > 0 ? 'text-emerald-700' : 'text-[#4B5563]' ?>">
+                                    <?= $discountAmount > 0 ? '- ' : '' ?>Rp <?= e(number_format($discountAmount, 0, ',', '.')) ?>
+                                </span>
+                            </div>
+                            <div class="flex items-center justify-between text-[#4B5563]">
+                                <span>Biaya Tambahan</span>
+                                <span class="font-mono tabular-nums font-medium text-[#111827]">
+                                    <?= $additionalFee > 0 ? '+ ' : '' ?>Rp <?= e(number_format($additionalFee, 0, ',', '.')) ?>
+                                </span>
+                            </div>
+                            <div class="border-t border-gray-200 my-1"></div>
+                        <?php endif; ?>
                         <div class="flex items-center justify-between text-[#4B5563]">
-                            <span>Total Tagihan</span>
-                            <span class="font-mono font-medium text-slate-800">Rp <?= e(number_format($order->total_tagihan, 0, ',', '.')) ?></span>
+                            <span class="font-semibold text-[#111827]">Total Tagihan</span>
+                            <span class="font-mono tabular-nums font-bold text-[#111827]">Rp <?= e(number_format($order->total_tagihan, 0, ',', '.')) ?></span>
                         </div>
                         <div class="flex items-center justify-between text-[#4B5563]">
                             <span>DP / Uang Muka</span>
-                            <span class="font-mono font-medium text-slate-800">Rp <?= e(number_format($order->dp, 0, ',', '.')) ?></span>
+                            <span class="font-mono tabular-nums font-medium text-slate-800">Rp <?= e(number_format($order->dp, 0, ',', '.')) ?></span>
                         </div>
                         <div class="flex items-center justify-between border-t border-gray-200 pt-3 text-base">
                             <span class="font-bold text-[#111827]">Sisa Tagihan</span>
-                            <span class="font-mono font-black text-rose-600">Rp <?= e(number_format($order->sisa_tagihan, 0, ',', '.')) ?></span>
+                            <span class="font-mono tabular-nums font-black <?= (float) $order->sisa_tagihan > 0 ? 'text-rose-600' : 'text-emerald-600' ?>">Rp <?= e(number_format($order->sisa_tagihan, 0, ',', '.')) ?></span>
                         </div>
                     </div>
                 </div>
@@ -420,88 +617,7 @@
 
         <!-- TAB: PRODUCTION PROGRESS -->
         <div x-show="activeTab === 'production'" class="space-y-8" style="display: none;">
-            <div>
-                <h2 class="text-base font-bold text-[#111827]">Progres Pembuatan & Log Tindakan</h2>
-                <p class="text-sm text-[#4B5563] mt-1">Transisikan tahap dan lihat pelacakan riwayat pencapaian.</p>
-            </div>
-
-            <div class="bg-white border border-gray-200 rounded-xl p-6 shadow-sm space-y-6">
-                <!-- Stepper tracker -->
-                <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-3">
-                    <?php $loop = (object)['iteration' => 0, 'index' => -1]; foreach ($productionStages as $stage): $loop->iteration++; $loop->index++; ?>
-                        <?php
-                            $isSelesai = false;
-                            $isActive = false;
-                            
-                            $stagesList = ['Antrian', 'Print', 'Press', 'Pola', 'Jahit', 'Finish', 'Siap Kirim', 'Selesai'];
-                            $currentStageIndex = array_search($order->status_produksi, $stagesList);
-                            $thisStageIndex = array_search($stage->name, $stagesList);
-                            
-                            if ($thisStageIndex !== false && $currentStageIndex !== false) {
-                                if ($thisStageIndex < $currentStageIndex) {
-                                    $isSelesai = true;
-                                } elseif ($thisStageIndex === $currentStageIndex) {
-                                    $isActive = true;
-                                }
-                            }
-                        ?>
-                        <div class="flex flex-col items-center text-center p-2 rounded-lg border <?= e($isActive ? 'border-[#005BB5] bg-blue-50/50' : ($isSelesai ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-100')) ?>">
-                            <div class="h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold font-mono <?= e($isActive ? 'bg-[#005BB5] text-white' : ($isSelesai ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600')) ?>">
-                                <?= e($loop->iteration) ?>
-                            </div>
-                            <span class="text-[10px] font-semibold mt-1.5 <?= e($isActive ? 'text-[#005BB5]' : ($isSelesai ? 'text-emerald-700' : 'text-slate-500')) ?>"><?= e($stage->name) ?></span>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-
-                <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 border-t border-gray-200 pt-6">
-                    <!-- Transition Form -->
-                    <div class="lg:col-span-1 space-y-4">
-                        <h4 class="text-sm font-bold text-[#111827]">Catat Transisi Tahap</h4>
-                        <form action="<?= e(route('orders.transition-stage', $order->id)) ?>#production" method="POST" class="space-y-4">
-                            <?= csrf_field() ?>
-                            <div class="space-y-2">
-                                <label for="stage_id" class="block text-sm font-semibold text-[#111827]">Tahap Target</label>
-                                <select name="stage_id" id="stage_id" required class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent">
-                                    <option value="">Pilih Tahap Target</option>
-                                    <?php $loop = (object)['iteration' => 0, 'index' => -1]; foreach ($productionStages as $stage): $loop->iteration++; $loop->index++; ?>
-                                        <option value="<?= e($stage->id) ?>" <?= e(($order->status_produksi == $stage->name) ? 'selected disabled' : '') ?>>
-                                            <?= e($loop->iteration) ?>. <?= e($stage->name) ?>
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div class="space-y-2">
-                                <label for="transition_notes" class="block text-sm font-semibold text-[#111827]">Komentar Tahap</label>
-                                <textarea name="notes" id="transition_notes" rows="3" placeholder="Tentukan rincian progress, kendala, atau komentar..." class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent"></textarea>
-                            </div>
-                            <button type="submit" class="w-full py-2.5 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm transition-colors cursor-pointer">
-                                Transisikan Pencapaian
-                            </button>
-                        </form>
-                    </div>
-
-                    <!-- Log History -->
-                    <div class="lg:col-span-2 space-y-4">
-                        <h4 class="text-sm font-bold text-[#111827]">Riwayat Transisi Pencapaian</h4>
-                        <div class="relative border-l-2 border-gray-200 pl-6 ml-3 space-y-6">
-                            <?php $__empty_2 = true; $loop = (object)['iteration' => 0, 'index' => -1]; foreach ($order->productionLogs as $log): $__empty_2 = false; $loop->iteration++; $loop->index++; ?>
-                                <div class="relative">
-                                    <span class="absolute -left-[31px] top-1 h-3 w-3 rounded-full bg-[#005BB5] ring-4 ring-white"></span>
-                                    <div class="flex items-center justify-between text-xs text-[#4B5563] font-mono">
-                                        <span class="font-bold text-[#111827]"><?= e($log->stage->name ?? '-') ?></span>
-                                        <span><?= e($log->started_at?->format('d M Y H:i') ?? '-') ?></span>
-                                    </div>
-                                    <p class="text-xs text-[#4B5563] mt-1"><?= e($log->notes ?? 'Pencapaian dimulai.') ?></p>
-                                    <p class="text-[10px] text-slate-400 mt-1">Dicatat oleh: <?= e($log->updater->name ?? 'System') ?></p>
-                                </div>
-                            <?php endforeach; if ($__empty_2): ?>
-                                <div class="text-slate-400 text-xs py-2">Riwayat log tidak ditemukan.</div>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                </div>
-            </div>
+            <?php \Core\View::includePartial('orders.partials.workflow-tab', ['order' => $order]); ?>
         </div>
 
         <!-- TAB: INVOICES & PAYMENTS -->

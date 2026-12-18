@@ -52,63 +52,86 @@
                 lng: '',
                 showLocationModal: false,
                 selectedOfficeId: '<?= e($employee->office_id ?? "") ?>',
-                gpsReady: false,
+                modalError: '',
+                gpsError: '',
                 startAttendance() {
+                    if (this.loading) return;
+                    this.gpsError = '';
+                    this.modalError = '';
                     this.showLocationModal = true;
-                    this.prefetchGps();
                 },
-                prefetchGps() {
-                    if (!navigator.geolocation) return;
-                    navigator.geolocation.getCurrentPosition(
-                        (position) => {
-                            this.lat = position.coords.latitude;
-                            this.lng = position.coords.longitude;
-                            this.gpsReady = true;
-                        },
-                        () => {},
-                        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
-                    );
+                closeLocationModal() {
+                    this.showLocationModal = false;
+                    this.modalError = '';
                 },
                 confirmLocation() {
                     if (!this.selectedOfficeId) {
-                        alert("Silakan pilih lokasi kantor terlebih dahulu.");
+                        this.modalError = 'Silakan pilih lokasi kantor terlebih dahulu.';
                         return;
                     }
+                    this.modalError = '';
+                    this.gpsError = '';
                     this.showLocationModal = false;
-                    this.openCamera();
+                    this.fetchGpsAndSubmit();
                 },
-                openCamera() {
-                    if (this.gpsReady && this.lat !== '' && this.lng !== '') {
-                        // Synchronous click preserves mobile user gesture activation
-                        this.$refs.cameraInput.click();
+                fetchGpsAndSubmit() {
+                    if (!navigator.geolocation) {
+                        this.loading = false;
+                        this.gpsError = 'Perangkat atau browser Anda tidak mendukung layanan GPS (Geolocation). Absensi tidak dapat dilanjutkan.';
                         return;
                     }
+
                     this.loading = true;
-                    if (navigator.geolocation) {
-                        navigator.geolocation.getCurrentPosition(
-                            (position) => {
-                                this.lat = position.coords.latitude;
-                                this.lng = position.coords.longitude;
-                                this.gpsReady = true;
-                                this.$refs.cameraInput.click();
+                    this.lat = '';
+                    this.lng = '';
+
+                    navigator.geolocation.getCurrentPosition(
+                        (position) => {
+                            const latitude = Number(position && position.coords ? position.coords.latitude : NaN);
+                            const longitude = Number(position && position.coords ? position.coords.longitude : NaN);
+
+                            const validCoords = Number.isFinite(latitude)
+                                && Number.isFinite(longitude)
+                                && latitude >= -90 && latitude <= 90
+                                && longitude >= -180 && longitude <= 180
+                                && !(Math.abs(latitude) < 0.00001 && Math.abs(longitude) < 0.00001);
+
+                            if (!validCoords) {
                                 this.loading = false;
-                            },
-                            (error) => {
-                                this.loading = false;
-                                alert("Gagal mendapatkan lokasi GPS. Pastikan izin lokasi aktif.");
-                            },
-                            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-                        );
-                    } else {
-                        this.loading = false;
-                        alert("Browser Anda tidak mendukung Geolocation.");
-                    }
-                },
-                submitAttendance() {
-                    if (this.$refs.cameraInput.files.length > 0) {
-                        this.loading = true;
-                        this.$refs.attendanceForm.submit();
-                    }
+                                this.gpsError = 'Koordinat GPS yang diterima tidak valid. Pastikan layanan lokasi perangkat aktif dan coba lagi.';
+                                return;
+                            }
+
+                            const formattedLat = latitude.toFixed(8);
+                            const formattedLng = longitude.toFixed(8);
+                            this.lat = formattedLat;
+                            this.lng = formattedLng;
+
+                            if (this.$refs.latInput) this.$refs.latInput.value = formattedLat;
+                            if (this.$refs.lngInput) this.$refs.lngInput.value = formattedLng;
+                            if (this.$refs.officeInput) this.$refs.officeInput.value = this.selectedOfficeId;
+
+                            this.$nextTick(() => {
+                                this.$refs.attendanceForm.submit();
+                            });
+                        },
+                        (error) => {
+                            this.loading = false;
+                            this.lat = '';
+                            this.lng = '';
+
+                            if (error && error.code === error.PERMISSION_DENIED) {
+                                this.gpsError = 'Izin akses lokasi GPS ditolak. Aktifkan izin lokasi pada browser/perangkat Anda, lalu coba lagi.';
+                            } else if (error && error.code === error.POSITION_UNAVAILABLE) {
+                                this.gpsError = 'Lokasi GPS tidak tersedia saat ini. Pastikan GPS perangkat aktif dan memiliki sinyal lokasi yang baik.';
+                            } else if (error && error.code === error.TIMEOUT) {
+                                this.gpsError = 'Waktu pengambilan lokasi GPS habis (timeout). Pastikan GPS aktif dan coba kembali.';
+                            } else {
+                                this.gpsError = 'Gagal mendapatkan koordinat GPS. Pastikan layanan lokasi aktif dan coba lagi.';
+                            }
+                        },
+                        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+                    );
                 }
             }
         }
@@ -119,9 +142,10 @@
     <section aria-label="Aksi absensi" class="bg-white rounded-xl border border-gray-200 p-6 animate-fade-in-up animate-fade-in-up-delay-1" id="clock-action-section" x-data="attendanceClock()">
         <div class="flex flex-col items-center">
             <button type="button" @click="startAttendance()"
+                    :disabled="loading"
                     id="btn-clock-action"
                     aria-label="<?= $isCheckedIn ? 'Catat absen keluar' : 'Catat absen masuk' ?>"
-                    class="btn-press group relative w-32 h-32 rounded-full flex flex-col items-center justify-center border-4 transition-colors
+                    class="btn-press group relative w-32 h-32 rounded-full flex flex-col items-center justify-center border-4 transition-colors disabled:opacity-60 disabled:cursor-not-allowed
                            <?= $isCheckedIn
                               ? 'bg-[#B45309] hover:bg-[#92400E] border-amber-100 text-white'
                               : 'bg-[#005BB5] hover:bg-[#004891] border-blue-100 text-white' ?>">
@@ -134,22 +158,19 @@
                 <?php endif; ?>
             </button>
 
-            <form action="<?= e(route('attendance.clock')) ?>" method="POST" enctype="multipart/form-data" x-ref="attendanceForm" class="hidden">
+            <form action="<?= e(route('attendance.clock')) ?>" method="POST" x-ref="attendanceForm" class="hidden">
                 <?= csrf_field() ?>
-                <input type="hidden" name="employee_id" value="<?= e($employee->id) ?>">
-                <input type="hidden" name="employee_code" value="<?= e($employee->employee_code) ?>">
                 <input type="hidden" name="action" value="<?= e($isCheckedIn ? 'check_out' : 'check_in') ?>">
-                <input type="hidden" name="latitude" x-model="lat">
-                <input type="hidden" name="longitude" x-model="lng">
-                <input type="hidden" name="office_id" x-model="selectedOfficeId">
-                <input type="file" accept="image/*" capture="user" name="selfie_file" x-ref="cameraInput" @change="submitAttendance" class="hidden">
+                <input type="hidden" name="latitude" x-model="lat" x-ref="latInput">
+                <input type="hidden" name="longitude" x-model="lng" x-ref="lngInput">
+                <input type="hidden" name="office_id" x-model="selectedOfficeId" x-ref="officeInput">
             </form>
 
             <!-- Office Selection Modal Overlay -->
             <template x-teleport="body">
                 <div x-show="showLocationModal" x-cloak
                      role="dialog" aria-modal="true" aria-labelledby="location-modal-title"
-                     @keydown.escape.window="showLocationModal = false"
+                     @keydown.escape.window="closeLocationModal()"
                      class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-gray-900/50"
                      x-transition:enter="transition ease-out duration-200"
                      x-transition:enter-start="opacity-0"
@@ -158,27 +179,31 @@
                      x-transition:leave-start="opacity-100"
                      x-transition:leave-end="opacity-0">
 
-                    <div class="bg-white rounded-xl border border-gray-200 shadow-lg w-full max-w-sm overflow-hidden p-5"
+                    <div class="bg-white rounded-xl border border-gray-200 shadow-lg w-full max-w-sm max-h-[90dvh] overflow-hidden flex flex-col p-5"
                          x-transition:enter="transition ease-out duration-200 transform"
                          x-transition:enter-start="translate-y-4 sm:scale-95 opacity-0"
                          x-transition:enter-end="translate-y-0 sm:scale-100 opacity-100"
                          x-transition:leave="transition ease-in duration-150 transform"
                          x-transition:leave-start="translate-y-0 sm:scale-100 opacity-100"
                          x-transition:leave-end="translate-y-4 sm:scale-95 opacity-0"
-                         @click.away="showLocationModal = false">
+                         @click.away="closeLocationModal()">
 
-                        <div class="flex items-start justify-between gap-3 mb-4">
+                        <div class="flex items-start justify-between gap-3 mb-3 flex-shrink-0">
                             <div>
                                 <h3 id="location-modal-title" class="text-base font-bold text-[#111827] leading-snug">Pilih Lokasi Kantor</h3>
-                                <p class="text-xs text-[#4B5563] mt-0.5">Konfirmasi lokasi absensi Anda sebelum membuka kamera.</p>
+                                <p class="text-xs text-[#4B5563] mt-0.5">Konfirmasi lokasi kantor untuk validasi jarak GPS Anda.</p>
                             </div>
-                            <button type="button" @click="showLocationModal = false" aria-label="Tutup modal"
+                            <button type="button" @click="closeLocationModal()" aria-label="Tutup modal"
                                     class="h-8 w-8 rounded-lg text-[#4B5563] hover:text-[#111827] hover:bg-gray-100 flex items-center justify-center shrink-0 transition-colors">
                                 <i class="fa-solid fa-xmark text-sm" aria-hidden="true"></i>
                             </button>
                         </div>
 
-                        <div class="space-y-2.5 my-4 max-h-64 overflow-y-auto overscroll-contain">
+                        <div x-show="modalError" x-cloak role="alert"
+                             class="mb-3 text-xs font-semibold text-red-800 bg-red-50 px-3 py-2 rounded-lg border border-red-200 flex-shrink-0"
+                             x-text="modalError"></div>
+
+                        <div class="space-y-2.5 my-2 flex-1 overflow-y-auto overscroll-contain">
                             <?php $loop = (object)['iteration' => 0, 'index' => -1]; foreach ($offices as $off): $loop->iteration++; $loop->index++; ?>
                                 <label class="flex items-center justify-between gap-3 p-3.5 rounded-lg border cursor-pointer transition-colors text-left"
                                        :class="selectedOfficeId == '<?= e($off->id) ?>' ? 'border-[#005BB5] bg-blue-50/50' : 'border-gray-300 hover:bg-gray-50'">
@@ -195,8 +220,8 @@
                             <?php endforeach; ?>
                         </div>
 
-                        <div class="flex gap-3 pt-1">
-                            <button type="button" @click="showLocationModal = false"
+                        <div class="flex gap-3 pt-3 flex-shrink-0">
+                            <button type="button" @click="closeLocationModal()"
                                     class="btn-press flex-1 py-2.5 bg-white border border-gray-500 text-[#111827] font-semibold rounded-lg hover:bg-gray-50 transition-colors text-sm text-center">
                                 Batal
                             </button>
@@ -211,7 +236,13 @@
 
             <div x-show="loading" x-cloak role="status" class="mt-4 text-xs font-semibold text-[#005BB5] flex items-center gap-2">
                 <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
-                <span>Mengambil lokasi GPS & membuka kamera...</span>
+                <span>Mengambil koordinat GPS &amp; memverifikasi lokasi...</span>
+            </div>
+
+            <div x-show="gpsError" x-cloak role="alert" id="gps-error-alert"
+                 class="mt-4 w-full text-xs font-semibold text-red-800 bg-red-50 px-3.5 py-2.5 rounded-lg border border-red-200 flex items-start gap-2 text-left">
+                <i class="fa-solid fa-triangle-exclamation text-red-600 mt-0.5 shrink-0" aria-hidden="true"></i>
+                <span x-text="gpsError"></span>
             </div>
 
             <?php if (session_get('error_message')): ?>
@@ -235,8 +266,8 @@
             <?php endif; ?>
 
             <div x-show="!loading" class="flex items-center gap-1.5 mt-4 text-xs text-[#4B5563]">
-                <i class="fa-solid fa-shield-halved text-[#005BB5]" aria-hidden="true"></i>
-                <span>Validasi lokasi otomatis via GPS & swafoto</span>
+                <i class="fa-solid fa-location-crosshairs text-[#005BB5]" aria-hidden="true"></i>
+                <span>Validasi lokasi otomatis via GPS</span>
             </div>
         </div>
     </section>
@@ -282,7 +313,7 @@
     <section aria-label="Log absensi terkini" class="animate-fade-in-up animate-fade-in-up-delay-3" id="recent-log-section">
         <div class="flex items-center justify-between mb-3">
             <h2 class="text-sm font-bold text-[#111827]">Log Terkini</h2>
-            <?php if (in_array(auth_user()->role->name ?? '', ['Super Admin', 'Owner', 'HRD'], true)): ?>
+            <?php if (can_any(['attendance.view', 'attendance.manage'])): ?>
                 <a href="<?= e(route('attendances.index')) ?>" class="text-xs font-semibold text-[#005BB5] hover:text-[#004891] hover:underline transition-colors">
                     Lihat semua riwayat
                 </a>
@@ -300,11 +331,14 @@
                             <p class="text-sm font-semibold text-[#111827]">Masuk</p>
                             <p class="text-xs text-[#4B5563] mt-0.5 tabular-nums">
                                 <?= e($log->check_in_time->translatedFormat('d M Y')) ?> · <?= e($log->check_in_time->format('H:i')) ?>
+                                <?php if ($log->check_in_distance !== null): ?>
+                                    · <?= e($log->check_in_distance) ?>m
+                                <?php endif; ?>
                             </p>
                         </div>
                     </div>
 
-                    <?php if ($log->check_in_latitude && $log->check_in_longitude): ?>
+                    <?php if ($log->check_in_latitude !== null && $log->check_in_longitude !== null): ?>
                         <a href="https://www.google.com/maps/search/?api=1&query=<?= e($log->check_in_latitude) ?>,<?= e($log->check_in_longitude) ?>"
                            target="_blank" rel="noopener noreferrer"
                            aria-label="Buka lokasi GPS absen masuk di Google Maps"
@@ -325,10 +359,13 @@
                                 <p class="text-sm font-semibold text-[#111827]">Keluar</p>
                                 <p class="text-xs text-[#4B5563] mt-0.5 tabular-nums">
                                     <?= e($log->check_out_time->translatedFormat('d M Y')) ?> · <?= e($log->check_out_time->format('H:i')) ?>
+                                    <?php if ($log->check_out_distance !== null): ?>
+                                        · <?= e($log->check_out_distance) ?>m
+                                    <?php endif; ?>
                                 </p>
                             </div>
                         </div>
-                        <?php if ($log->check_out_latitude && $log->check_out_longitude): ?>
+                        <?php if ($log->check_out_latitude !== null && $log->check_out_longitude !== null): ?>
                             <a href="https://www.google.com/maps/search/?api=1&query=<?= e($log->check_out_latitude) ?>,<?= e($log->check_out_longitude) ?>"
                                target="_blank" rel="noopener noreferrer"
                                aria-label="Buka lokasi GPS absen keluar di Google Maps"

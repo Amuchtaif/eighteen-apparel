@@ -4,7 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Invoice;
 use App\Models\Order;
+use App\Services\AuditLogService;
+use App\Services\InvoicePdfService;
 use App\Services\PaymentService;
+use Core\Auth;
 use Core\Database;
 use Core\Request;
 use Core\Response;
@@ -112,6 +115,39 @@ class InvoiceController extends Controller
         }
 
         view('invoices.show', compact('invoice', 'totalPaid', 'remainingBalance'));
+    }
+
+    public function downloadPdf(Request $request, int|string $id): void
+    {
+        $user = Auth::user();
+        if (!$user || !$user->canAny(['payments.view', 'payments.manage'])) {
+            Response::abort(403, 'Anda tidak memiliki izin mengakses faktur PDF.');
+        }
+
+        $invoice = Invoice::findOrFail($id);
+        $pdfBytes = (new InvoicePdfService())->generate($invoice);
+        $isDownload = in_array((string) $request->input('download', '0'), ['1', 'true', 'yes'], true);
+
+        if ($isDownload) {
+            AuditLogService::record(
+                'invoice.pdf_downloaded',
+                'invoice',
+                $invoice->id,
+                null,
+                ['invoice_number' => $invoice->invoice_number],
+                null,
+                (int) $user->id
+            );
+        }
+
+        $safeFilename = preg_replace('/[^a-zA-Z0-9._-]/', '_', (string) $invoice->invoice_number) . '.pdf';
+        $disposition = $isDownload ? 'attachment' : 'inline';
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: ' . $disposition . '; filename="' . $safeFilename . '"');
+        header('Content-Length: ' . strlen($pdfBytes));
+        header('Cache-Control: private, max-age=0, must-revalidate');
+        echo $pdfBytes;
+        exit;
     }
 
     public function destroy(Request $request, int|string $id): void

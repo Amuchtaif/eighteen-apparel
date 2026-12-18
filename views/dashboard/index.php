@@ -19,47 +19,68 @@
         </div>
     </div>
 
-    <!-- KPI Strip (Unified hairline card, zero pastel icon squares) -->
-    <div class="bg-white border border-gray-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-gray-200">
-        <div class="p-5">
-            <span class="text-xs font-medium text-[#4B5563] block">Pesanan Aktif</span>
-            <span class="font-mono text-2xl font-bold text-[#111827] block mt-1.5"><?= e(number_format($activeOrdersCount)) ?></span>
+    <!-- KPI Strip with Hover-Animated Background Icons -->
+    <div class="bg-white border border-gray-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-gray-200 overflow-hidden">
+        <div class="group relative overflow-hidden p-5 hover:bg-[#EFF6FF]/40 transition-colors">
+            <i class="fa-solid fa-cart-shopping absolute -bottom-3 -right-2 text-6xl text-[#005BB5]/[0.07] group-hover:text-[#005BB5]/20 group-hover:animate-pulse pointer-events-none select-none transition-colors duration-300" aria-hidden="true"></i>
+            <span class="relative z-10 text-xs font-medium text-[#4B5563] block">Pesanan Aktif</span>
+            <span class="relative z-10 font-mono text-2xl font-bold text-[#111827] tabular-nums block mt-1.5"><?= e(number_format($activeOrdersCount)) ?></span>
         </div>
-        <div class="p-5">
-            <span class="text-xs font-medium text-[#4B5563] block">Pesanan Selesai</span>
-            <span class="font-mono text-2xl font-bold text-[#111827] block mt-1.5"><?= e(number_format($completedOrdersCount)) ?></span>
+        <div class="group relative overflow-hidden p-5 hover:bg-emerald-50/40 transition-colors">
+            <i class="fa-solid fa-circle-check absolute -bottom-3 -right-2 text-6xl text-emerald-700/[0.07] group-hover:text-emerald-600/20 group-hover:animate-pulse pointer-events-none select-none transition-colors duration-300" aria-hidden="true"></i>
+            <span class="relative z-10 text-xs font-medium text-[#4B5563] block">Pesanan Selesai</span>
+            <span class="relative z-10 font-mono text-2xl font-bold text-[#111827] tabular-nums block mt-1.5"><?= e(number_format($completedOrdersCount)) ?></span>
         </div>
-        <div class="p-5">
-            <span class="text-xs font-medium text-[#4B5563] block">Total Omset</span>
-            <span class="font-mono text-xl font-bold text-[#111827] block mt-1.5">Rp <?= e(number_format($totalOmset, 0, ',', '.')) ?></span>
+        <div class="group relative overflow-hidden p-5 hover:bg-slate-50/70 transition-colors">
+            <i class="fa-solid fa-wallet absolute -bottom-3 -right-2 text-6xl text-[#111827]/[0.05] group-hover:text-[#005BB5]/15 group-hover:animate-pulse pointer-events-none select-none transition-colors duration-300" aria-hidden="true"></i>
+            <span class="relative z-10 text-xs font-medium text-[#4B5563] block">Total Omset</span>
+            <span class="relative z-10 font-mono text-xl font-bold text-[#111827] tabular-nums block mt-1.5">Rp <?= e(number_format($totalOmset, 0, ',', '.')) ?></span>
         </div>
-        <div class="p-5">
-            <span class="text-xs font-medium text-[#4B5563] block">Total Piutang</span>
-            <span class="font-mono text-xl font-bold <?= $totalPiutang > 0 ? 'text-red-700' : 'text-[#111827]' ?> block mt-1.5">Rp <?= e(number_format($totalPiutang, 0, ',', '.')) ?></span>
+        <div class="group relative overflow-hidden p-5 hover:bg-red-50/30 transition-colors">
+            <i class="fa-solid fa-file-invoice-dollar absolute -bottom-3 -right-2 text-6xl text-red-700/[0.06] group-hover:text-red-600/20 group-hover:animate-pulse pointer-events-none select-none transition-colors duration-300" aria-hidden="true"></i>
+            <span class="relative z-10 text-xs font-medium text-[#4B5563] block">Total Piutang</span>
+            <span class="relative z-10 font-mono text-xl font-bold tabular-nums <?= $totalPiutang > 0 ? 'text-red-700' : 'text-[#111827]' ?> block mt-1.5">Rp <?= e(number_format($totalPiutang, 0, ',', '.')) ?></span>
         </div>
     </div>
 
-    <!-- Status Produksi Matrix (Clean neutral hairline cells, no rainbow boxes) -->
+    <!-- Status Produksi Matrix with Hover-Animated Background Icons -->
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        <div class="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+        <div class="px-6 py-4 border-b border-gray-200 flex items-center justify-between gap-3">
             <div>
                 <h2 class="text-sm font-bold text-[#111827]">Status Produksi</h2>
                 <p class="text-xs text-[#4B5563] mt-0.5">Distribusi pesanan pada setiap tahapan pengerjaan.</p>
             </div>
-            <a href="<?= e(route('orders.index')) ?>" class="text-xs font-semibold text-[#005BB5] hover:underline">
-                Kelola Pesanan &rarr;
-            </a>
+            <div class="flex items-center gap-4 shrink-0">
+                <?php if (can('production.view')): ?>
+                <a href="<?= e(route('production.monitoring')) ?>" class="text-xs font-semibold text-[#005BB5] hover:underline">
+                    Monitoring &rarr;
+                </a>
+                <?php endif; ?>
+                <a href="<?= e(route('orders.index')) ?>" class="text-xs font-semibold text-[#4B5563] hover:text-[#111827] hover:underline">
+                    Kelola Pesanan &rarr;
+                </a>
+            </div>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 divide-y sm:divide-y-0 divide-x divide-gray-200">
             <?php
-                $stagesOrder = ['Antrian', 'Print', 'Press', 'Pola', 'Jahit', 'Finish', 'Siap Kirim', 'Selesai'];
+                $stageMeta = [
+                    'Antrian'    => ['icon' => 'fa-clock',             'anim' => 'group-hover:animate-pulse',  'color' => 'group-hover:text-slate-600/20'],
+                    'Print'      => ['icon' => 'fa-print',             'anim' => 'group-hover:animate-pulse', 'color' => 'group-hover:text-[#005BB5]/20'],
+                    'Press'      => ['icon' => 'fa-fire-flame-curved', 'anim' => 'group-hover:animate-pulse',  'color' => 'group-hover:text-purple-600/20'],
+                    'Pola'       => ['icon' => 'fa-scissors',          'anim' => 'group-hover:animate-pulse', 'color' => 'group-hover:text-orange-600/20'],
+                    'Jahit'      => ['icon' => 'fa-shirt',             'anim' => 'group-hover:animate-pulse',  'color' => 'group-hover:text-amber-600/20'],
+                    'Finish'     => ['icon' => 'fa-clipboard-check',   'anim' => 'group-hover:animate-pulse', 'color' => 'group-hover:text-sky-600/20'],
+                    'Siap Kirim' => ['icon' => 'fa-truck-fast',        'anim' => 'group-hover:animate-pulse', 'color' => 'group-hover:text-indigo-600/20'],
+                    'Selesai'    => ['icon' => 'fa-flag-checkered',    'anim' => 'group-hover:animate-pulse',  'color' => 'group-hover:text-emerald-600/20'],
+                ];
             ?>
-            <?php foreach ($stagesOrder as $status): ?>
+            <?php foreach ($stageMeta as $status => $meta): ?>
                 <?php $cnt = (int) ($productionStatusCounts[$status] ?? 0); ?>
-                <div class="p-4 flex flex-col justify-between">
-                    <span class="text-xs font-medium text-[#4B5563]"><?= e($status) ?></span>
-                    <span class="font-mono text-2xl font-bold mt-2 <?= $cnt > 0 ? ($status === 'Selesai' ? 'text-emerald-700' : 'text-[#111827]') : 'text-gray-300' ?>">
+                <div class="group relative overflow-hidden p-4 min-h-[88px] flex flex-col justify-between hover:bg-[#FAFAFA] transition-colors">
+                    <i class="fa-solid <?= e($meta['icon']) ?> absolute -bottom-2.5 -right-2 text-5xl text-[#111827]/[0.05] <?= e($meta['color']) ?> <?= e($meta['anim']) ?> pointer-events-none select-none transition-colors duration-300" aria-hidden="true"></i>
+                    <span class="relative z-10 text-xs font-medium text-[#4B5563]"><?= e($status) ?></span>
+                    <span class="relative z-10 font-mono text-2xl font-bold tabular-nums mt-2 <?= $cnt > 0 ? ($status === 'Selesai' ? 'text-emerald-700' : 'text-[#111827]') : 'text-gray-300' ?>">
                         <?= e(number_format($cnt)) ?>
                     </span>
                 </div>

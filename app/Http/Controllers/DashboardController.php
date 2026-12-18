@@ -18,10 +18,20 @@ class DashboardController extends Controller
         $totalPiutang = Order::sumColumn('sisa_tagihan');
         $employeeAttendance = Attendance::countWhere('DATE(check_in_time) = ?', [$today]);
 
-        $statuses = ['Antrian', 'Print', 'Press', 'Pola', 'Jahit', 'Finish', 'Siap Kirim', 'Selesai'];
+        $statusGroups = [
+            'Antrian'    => ['Antrian', 'Menunggu Review', 'Input Pesanan', 'Desain', 'Layouting dan Verifikasi Data'],
+            'Print'      => ['Print', 'Print Sublime'],
+            'Press'      => ['Press'],
+            'Pola'       => ['Pola'],
+            'Jahit'      => ['Jahit'],
+            'Finish'     => ['Finish', 'Finishing dan QC'],
+            'Siap Kirim' => ['Siap Kirim', 'Pengiriman atau Pickup'],
+            'Selesai'    => ['Selesai'],
+        ];
         $productionStatusCounts = [];
-        foreach ($statuses as $st) {
-            $productionStatusCounts[$st] = Order::countWhere('status_produksi = ?', [$st]);
+        foreach ($statusGroups as $label => $matches) {
+            $placeholders = implode(',', array_fill(0, count($matches), '?'));
+            $productionStatusCounts[$label] = Order::countWhere("status_produksi IN ({$placeholders})", $matches);
         }
 
         $closestDeadlines = Order::hydrateMany(Database::fetchAll(

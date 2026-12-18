@@ -1,4 +1,4 @@
-﻿<?php \Core\View::extend('layouts.admin'); ?>
+<?php \Core\View::extend('layouts.admin'); ?>
 
 <?php \Core\View::section('title', 'Faktur - Eighteen ERP'); ?>
 
@@ -72,15 +72,22 @@
                                     <?= e(ucfirst(str_replace('_', ' ', $invoice->status))) ?>
                                 </span>
                             </td>
-                            <td class="px-6 py-4 text-right space-x-2">
+                            <td class="px-6 py-4 text-right space-x-1.5 whitespace-nowrap">
                                 <button type="button" @click="openDetail(<?= e($invoice->id) ?>)"
+                                        aria-label="Lihat detail faktur"
                                         class="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-800 transition-colors" title="Detail Faktur">
-                                    <i class="fa-solid fa-eye text-xs"></i>
+                                    <i class="fa-solid fa-eye text-xs" aria-hidden="true"></i>
+                                </button>
+                                <button type="button" @click="openPdfPreview(<?= e($invoice->id) ?>, '<?= e(addslashes($invoice->invoice_number)) ?>')"
+                                        aria-label="Preview PDF faktur <?= e($invoice->invoice_number) ?>"
+                                        class="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-blue-50 text-[#005BB5] hover:bg-blue-100 hover:text-[#004891] transition-colors" title="Preview &amp; Download PDF">
+                                    <i class="fa-solid fa-file-pdf text-xs" aria-hidden="true"></i>
                                 </button>
                                 <?php if ($invoice->status !== 'paid'): ?>
                                     <button type="button" @click="confirmDelete(<?= e($invoice->id) ?>, '<?= e(addslashes($invoice->invoice_number)) ?>')"
+                                            aria-label="Hapus faktur"
                                             class="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 hover:text-red-700 transition-colors" title="Hapus Faktur">
-                                        <i class="fa-solid fa-trash text-xs"></i>
+                                        <i class="fa-solid fa-trash text-xs" aria-hidden="true"></i>
                                     </button>
                                 <?php endif; ?>
                             </td>
@@ -130,9 +137,9 @@
                         <select x-model="formData.order_id"
                                 class="w-full px-4 py-2.5 bg-white border rounded-lg text-sm text-[#111827] focus:outline-none focus:ring-2 transition-all"
                                 :class="errors.order_id ? 'border-red-400 focus:ring-red-400' : 'border-gray-500 focus:ring-[#005BB5]'">
-                            <option value="">â€” Pilih Pesanan â€”</option>
+                            <option value="">— Pilih Pesanan —</option>
                             <template x-for="order in ordersList" :key="order.id">
-                                <option :value="order.id" x-text="(order.kode_order || order.order_number || '-') + ' â€” ' + (order.customer?.company_name || 'N/A')"></option>
+                                <option :value="order.id" x-text="(order.kode_order || order.order_number || '-') + ' — ' + (order.customer?.company_name || 'N/A')"></option>
                             </template>
                         </select>
                         <div x-show="errors.order_id" class="text-xs text-red-600 mt-1 font-medium" x-text="errors.order_id"></div>
@@ -228,11 +235,78 @@
                     </div>
                 </div>
             </div>
-            <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-100 bg-gray-50/80 flex-shrink-0">
-                <button @click="detailOpen = false" type="button" class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-semibold text-gray-500 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">Tutup</button>
+            <div class="flex flex-wrap items-center justify-end gap-3 px-6 py-4 border-t border-gray-200 bg-[#FAFAFA] flex-shrink-0">
+                <button type="button" x-show="detailData.invoice?.id"
+                        @click="detailOpen = false; openPdfPreview(detailData.invoice.id, detailData.invoice.invoice_number)"
+                        class="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#005BB5] rounded-lg hover:bg-[#004891] transition-colors">
+                    <i class="fa-solid fa-file-pdf text-xs" aria-hidden="true"></i>
+                    <span>Preview &amp; Download PDF</span>
+                </button>
+                <a x-show="detailData.invoice?.id"
+                   :href="'<?= e(url('/invoices')) ?>/' + detailData.invoice?.id"
+                   class="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#111827] bg-white border border-gray-400 rounded-lg hover:bg-gray-50 transition-colors">
+                    <i class="fa-solid fa-arrow-up-right-from-square text-xs" aria-hidden="true"></i>
+                    <span>Buka Halaman Detail</span>
+                </a>
+                <button @click="detailOpen = false" type="button" class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-semibold text-[#111827] bg-white border border-gray-500 rounded-lg hover:bg-gray-50 transition-colors">Tutup</button>
             </div>
         </div>
     </div>
+
+    <!-- PDF Preview Modal (Preview dulu sebelum Download) -->
+    <template x-teleport="body">
+        <div x-show="pdfPreviewOpen" x-cloak
+             role="dialog" aria-modal="true" aria-labelledby="pdf-preview-title"
+             @keydown.escape.window="closePdfPreview()"
+             class="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-5 bg-slate-900/65 backdrop-blur-sm"
+             x-transition:enter="transition ease-out duration-200" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
+             x-transition:leave="transition ease-in duration-150" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
+             @click.self="closePdfPreview()">
+            <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-5xl h-[90dvh] flex flex-col overflow-hidden">
+                <!-- Modal Header with Brand Logo -->
+                <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-200 bg-white flex-shrink-0">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <img src="<?= e(asset('assets/images/android-chrome-192x192.png')) ?>" alt="Logo EIGHTEEN" class="h-8 w-8 rounded-lg border border-gray-200 object-contain shrink-0 bg-white p-0.5">
+                        <div class="min-w-0">
+                            <h3 id="pdf-preview-title" class="text-sm sm:text-base font-bold text-[#111827] truncate">
+                                Pratinjau Faktur <span class="font-mono text-[#005BB5]" x-text="pdfPreviewNumber"></span>
+                            </h3>
+                            <p class="text-[11px] text-[#4B5563]">Periksa rincian faktur sebelum mengunduh berkas PDF.</p>
+                        </div>
+                    </div>
+                    <button @click="closePdfPreview()" type="button" aria-label="Tutup pratinjau PDF"
+                            class="h-9 w-9 rounded-lg text-[#4B5563] hover:text-[#111827] hover:bg-gray-100 flex items-center justify-center shrink-0 transition-colors">
+                        <i class="fa-solid fa-xmark text-base" aria-hidden="true"></i>
+                    </button>
+                </div>
+
+                <!-- Embedded Live PDF Preview -->
+                <div class="flex-1 min-h-0 bg-slate-100 relative">
+                    <iframe x-show="pdfPreviewUrl" :src="pdfPreviewUrl" title="Pratinjau Dokumen Faktur PDF" class="w-full h-full border-0"></iframe>
+                </div>
+
+                <!-- Footer with Explicit Download Action -->
+                <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-gray-200 bg-[#FAFAFA] flex-shrink-0">
+                    <a :href="pdfPreviewUrl" target="_blank" rel="noopener noreferrer"
+                       class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4B5563] hover:text-[#005BB5] transition-colors">
+                        <i class="fa-solid fa-arrow-up-right-from-square text-[11px]" aria-hidden="true"></i>
+                        <span>Buka di Tab Baru</span>
+                    </a>
+                    <div class="flex items-center gap-2.5">
+                        <button @click="closePdfPreview()" type="button"
+                                class="px-4 py-2 text-sm font-semibold text-[#111827] bg-white border border-gray-500 rounded-lg hover:bg-gray-50 transition-colors">
+                            Tutup
+                        </button>
+                        <a :href="pdfDownloadUrl"
+                           class="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg transition-colors shadow-sm">
+                            <i class="fa-solid fa-download text-xs" aria-hidden="true"></i>
+                            <span>Download PDF</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </template>
 
     <!-- Delete Modal -->
     <div x-show="deleteModalOpen" x-cloak
@@ -267,6 +341,7 @@
 function invoiceManager() {
     return {
         modalOpen: false, detailOpen: false, deleteModalOpen: false,
+        pdfPreviewOpen: false, pdfPreviewNumber: '', pdfPreviewUrl: '', pdfDownloadUrl: '',
         deleteName: '', deleteId: null,
         submitting: false, loading: false,
         ordersList: [],
@@ -319,6 +394,19 @@ function invoiceManager() {
             } finally {
                 this.loading = false;
             }
+        },
+
+        openPdfPreview(id, invNo) {
+            const base = '<?= e(url('/invoices')) ?>/' + id + '/pdf';
+            this.pdfPreviewNumber = invNo || ('#' + id);
+            this.pdfPreviewUrl = base;
+            this.pdfDownloadUrl = base + '?download=1';
+            this.pdfPreviewOpen = true;
+        },
+
+        closePdfPreview() {
+            this.pdfPreviewOpen = false;
+            this.pdfPreviewUrl = '';
         },
 
         confirmDelete(id, name) { this.deleteId = id; this.deleteName = name; this.deleteModalOpen = true; },

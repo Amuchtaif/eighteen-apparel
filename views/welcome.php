@@ -1,3 +1,197 @@
+<?php
+$pricingCatalog = null;
+try {
+    $pricingCatalog = (new \App\Services\PricingService())->getPricingCatalog();
+} catch (\Throwable $e) {
+    $pricingCatalog = null;
+}
+
+$fmtRp = static function (float|int $amount): string {
+    return 'Rp ' . number_format((float) round($amount, 0), 0, ',', '.');
+};
+
+$fmtDelta = static function (float|int $amount): string {
+    $rounded = (int) round($amount, 0);
+    return '+Rp ' . number_format(max(0, $rounded), 0, ',', '.');
+};
+
+// Safe fallbacks matching live DB defaults in product_packages & product_options
+$silverPkg = [
+    'code'                  => 'silver',
+    'name'                  => 'Paket Silver',
+    'description'           => 'Paket produksi standar dengan opsi Half/Full Print, bahan Tipe A/B, dan logo bordir.',
+    'half_print_price'      => 130000.0,
+    'full_print_price'      => 150000.0,
+    'allow_embroidery_logo' => true,
+    'allow_rubber_logo'     => false,
+    'allow_collar_options'  => false,
+    'allow_button_option'   => false,
+];
+
+$goldPkg = [
+    'code'                  => 'gold',
+    'name'                  => 'Paket Gold',
+    'description'           => 'Paket produksi premium dengan opsi Half/Full Print, bahan Tipe A/B, logo rubber, variasi kerah Wangky, dan kancing.',
+    'half_print_price'      => 175000.0,
+    'full_print_price'      => 200000.0,
+    'allow_embroidery_logo' => false,
+    'allow_rubber_logo'     => true,
+    'allow_collar_options'  => true,
+    'allow_button_option'   => true,
+];
+
+$typeA = [
+    'code'        => 'type_a',
+    'name'        => 'Tipe A',
+    'price_delta' => 0.0,
+    'materials'   => ['Milano', 'Benzema', 'Pique'],
+];
+
+$typeB = [
+    'code'        => 'type_b',
+    'name'        => 'Tipe B',
+    'price_delta' => 10000.0,
+    'materials'   => ['Emboss Topo', 'Emboss Straw', 'Emboss Timnas', 'Airwalk', 'Dron Nidle'],
+];
+
+$logoBordir = [
+    'code'        => 'logo_bordir',
+    'name'        => 'Logo Bordir',
+    'price_delta' => 10000.0,
+];
+
+$logoRubber = [
+    'code'        => 'logo_rubber',
+    'name'        => 'Logo Rubber',
+    'price_delta' => 25000.0,
+];
+
+$standardCollar = [
+    'code'        => 'collar_none',
+    'name'        => 'Kerah Standar',
+    'price_delta' => 0.0,
+];
+
+$goldCollars = [
+    ['code' => 'collar_wangky_bahan', 'name' => 'Wangky Bahan', 'price_delta' => 10000.0],
+    ['code' => 'collar_wangky_rib',   'name' => 'Wangky Rib',   'price_delta' => 15000.0],
+    ['code' => 'collar_wangky_rajut', 'name' => 'Wangky Rajut', 'price_delta' => 20000.0],
+];
+
+$goldButton = [
+    'code'        => 'button_kancing',
+    'name'        => 'Tambahan Kancing',
+    'price_delta' => 5000.0,
+];
+
+$defaultSizes = ['S', 'M', 'L', 'XL', 'XXL'];
+
+if (is_array($pricingCatalog)) {
+    foreach ($pricingCatalog['packages'] ?? [] as $pkg) {
+        $code = strtolower((string) ($pkg['code'] ?? ''));
+        if ($code === 'silver') {
+            $silverPkg = array_merge($silverPkg, $pkg);
+        } elseif ($code === 'gold') {
+            $goldPkg = array_merge($goldPkg, $pkg);
+        }
+    }
+
+    foreach ($pricingCatalog['material_types'] ?? [] as $mt) {
+        $code = strtolower((string) ($mt['code'] ?? ''));
+        $names = [];
+        foreach ($mt['materials'] ?? [] as $mat) {
+            if (!empty($mat['name'])) {
+                $names[] = (string) $mat['name'];
+            }
+        }
+        if ($code === 'type_a') {
+            $typeA = [
+                'code'        => 'type_a',
+                'name'        => (string) ($mt['name'] ?? $typeA['name']),
+                'price_delta' => (float) ($mt['price_delta'] ?? 0.0),
+                'materials'   => !empty($names) ? $names : $typeA['materials'],
+            ];
+        } elseif ($code === 'type_b') {
+            $typeB = [
+                'code'        => 'type_b',
+                'name'        => (string) ($mt['name'] ?? $typeB['name']),
+                'price_delta' => (float) ($mt['price_delta'] ?? 10000.0),
+                'materials'   => !empty($names) ? $names : $typeB['materials'],
+            ];
+        }
+    }
+
+    foreach ($pricingCatalog['logos'] ?? [] as $logo) {
+        $code = strtolower((string) ($logo['code'] ?? ''));
+        if ($code === 'logo_bordir') {
+            $logoBordir = [
+                'code'        => 'logo_bordir',
+                'name'        => (string) ($logo['name'] ?? $logoBordir['name']),
+                'price_delta' => (float) ($logo['price_delta'] ?? 10000.0),
+            ];
+        } elseif ($code === 'logo_rubber') {
+            $logoRubber = [
+                'code'        => 'logo_rubber',
+                'name'        => (string) ($logo['name'] ?? $logoRubber['name']),
+                'price_delta' => (float) ($logo['price_delta'] ?? 25000.0),
+            ];
+        }
+    }
+
+    $liveGoldCollars = [];
+    foreach ($pricingCatalog['collars'] ?? [] as $collar) {
+        $code = strtolower((string) ($collar['code'] ?? ''));
+        if ($code === 'collar_none') {
+            $standardCollar = [
+                'code'        => 'collar_none',
+                'name'        => (string) ($collar['name'] ?? $standardCollar['name']),
+                'price_delta' => (float) ($collar['price_delta'] ?? 0.0),
+            ];
+            continue;
+        }
+        $liveGoldCollars[] = [
+            'code'        => $code,
+            'name'        => (string) ($collar['name'] ?? $code),
+            'price_delta' => (float) ($collar['price_delta'] ?? 0.0),
+        ];
+    }
+    if (!empty($liveGoldCollars)) {
+        $goldCollars = $liveGoldCollars;
+    }
+
+    foreach ($pricingCatalog['buttons'] ?? [] as $btn) {
+        if (strtolower((string) ($btn['code'] ?? '')) === 'button_kancing') {
+            $goldButton = [
+                'code'        => 'button_kancing',
+                'name'        => (string) ($btn['name'] ?? $goldButton['name']),
+                'price_delta' => (float) ($btn['price_delta'] ?? 5000.0),
+            ];
+            break;
+        }
+    }
+
+    if (!empty($pricingCatalog['default_sizes']) && is_array($pricingCatalog['default_sizes'])) {
+        $defaultSizes = array_values(array_map('strval', $pricingCatalog['default_sizes']));
+    }
+}
+
+$basePrices = array_filter([
+    (float) $silverPkg['half_print_price'],
+    (float) $silverPkg['full_print_price'],
+    (float) $goldPkg['half_print_price'],
+    (float) $goldPkg['full_print_price'],
+], static fn (float $price): bool => $price > 0);
+
+$lowestPrice = !empty($basePrices) ? min($basePrices) : 130000.0;
+$lowestPriceFormatted = $fmtRp($lowestPrice);
+$lowestPriceShort = ($lowestPrice >= 1000 && fmod($lowestPrice, 1000.0) == 0.0)
+    ? 'Rp ' . number_format($lowestPrice / 1000, 0, ',', '.') . 'rb'
+    : $lowestPriceFormatted;
+
+$sizeRangeLabel = count($defaultSizes) >= 2
+    ? ($defaultSizes[0] . '–' . $defaultSizes[count($defaultSizes) - 1])
+    : implode(', ', $defaultSizes);
+?>
 <!DOCTYPE html>
 <html lang="id" data-type="product">
 <head>
@@ -5,11 +199,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="page-type" content="product">
     <meta name="site-kind" content="other">
-    <meta name="description" content="EIGHTEEN Custom Apparel melayani produksi jersey custom full printing mulai Rp 140.000/pcs, minimal 12 pcs, dengan pelacakan produksi real-time.">
+    <meta name="description" content="EIGHTEEN Custom Apparel melayani produksi jersey custom Half Print & Full Print mulai <?= e($lowestPriceFormatted) ?>/pcs, minimal 12 pcs, dengan pelacakan produksi real-time.">
     <meta name="theme-color" content="#0F172A">
     <meta property="og:type" content="website">
     <meta property="og:title" content="EIGHTEEN — Custom Apparel & Pelacakan Produksi">
-    <meta property="og:description" content="Produksi jersey custom full printing bahan premium mulai Rp 140.000/pcs dengan pelacakan progres real-time.">
+    <meta property="og:description" content="Produksi jersey custom Half Print & Full Print bahan premium mulai <?= e($lowestPriceFormatted) ?>/pcs dengan pelacakan progres real-time.">
     <meta property="og:image" content="<?= e(asset('assets/images/main-logo.png')) ?>">
     <meta name="twitter:card" content="summary_large_image">
     <title>EIGHTEEN - Pakaian Kustom & Portal ERP</title>
@@ -179,7 +373,7 @@
                         <div class="text-xs text-muted mt-0.5">Waktu produksi</div>
                     </div>
                     <div>
-                        <div class="font-mono text-lg font-bold text-ink">Rp 140rb</div>
+                        <div class="font-mono text-lg font-bold text-ink"><?= e($lowestPriceShort) ?></div>
                         <div class="text-xs text-muted mt-0.5">Mulai per pcs</div>
                     </div>
                 </div>
@@ -414,7 +608,7 @@
 
     <!-- Pricing Section -->
     <section id="pricing" class="lg:min-h-[calc(100svh-64px)] flex items-center bg-surface border-b border-gray-200 py-20 lg:py-24">
-        <div class="w-full max-w-7xl mx-auto px-6 space-y-12">
+        <div class="w-full max-w-7xl mx-auto px-6 space-y-10">
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
                 <div class="lg:col-span-7">
                     <h2 class="text-balance text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
@@ -423,77 +617,220 @@
                 </div>
                 <div class="lg:col-span-5">
                     <p class="text-pretty text-sm text-muted leading-relaxed">
-                        Harga transparan sesuai skala pesanan tim, komunitas, maupun pengadaan korporasi.
+                        Harga transparan untuk Paket Silver &amp; Paket Gold dengan pilihan cetak Half Print maupun Full Print, langsung tersinkronisasi dengan sistem pemesanan kami.
                     </p>
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
-                <!-- Starter -->
-                <div class="p-7 rounded-xl bg-white border border-gray-200 flex flex-col">
-                    <div class="flex items-center justify-between gap-2">
-                        <h3 class="text-base font-bold text-ink">Starter</h3>
-                        <span class="font-mono text-xs text-muted tabular-nums">Min. 12 pcs</span>
+            <!-- 2 Side-by-Side Package Cards -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+                <!-- Paket Silver -->
+                <article class="p-7 sm:p-8 rounded-xl bg-white border border-gray-200 flex flex-col">
+                    <div class="flex items-baseline justify-between gap-3">
+                        <h3 class="text-xl font-extrabold tracking-tight text-ink"><?= e($silverPkg['name']) ?></h3>
+                        <span class="font-mono text-xs font-semibold uppercase tracking-wider text-muted">Standar</span>
                     </div>
-                    <p class="text-xs text-muted mt-1.5 mb-6">Cocok untuk tim kecil dan uji coba produksi.</p>
-                    <div class="pb-6 mb-6 border-b border-gray-200 flex items-baseline gap-1 tabular-nums">
-                        <span class="text-3xl font-extrabold tracking-tight text-ink">Rp 150.000</span>
-                        <span class="text-xs text-muted">/ pcs</span>
+                    <p class="text-pretty text-sm text-muted mt-2 mb-6 leading-relaxed">
+                        <?= e($silverPkg['description']) ?>
+                    </p>
+
+                    <!-- 2-Column Price Strip -->
+                    <div class="grid grid-cols-2 gap-4 py-5 mb-6 border-y border-gray-200 tabular-nums">
+                        <div class="pr-4 border-r border-gray-200">
+                            <div class="text-xs font-semibold uppercase tracking-wider text-muted">Half Print</div>
+                            <div class="mt-1.5 flex flex-wrap items-baseline gap-x-1">
+                                <span class="text-xl sm:text-2xl xl:text-[28px] font-extrabold tracking-tight text-ink"><?= e($fmtRp($silverPkg['half_print_price'])) ?></span>
+                                <span class="text-xs text-muted">/pcs</span>
+                            </div>
+                        </div>
+                        <div class="pl-1">
+                            <div class="text-xs font-semibold uppercase tracking-wider text-muted">Full Print</div>
+                            <div class="mt-1.5 flex flex-wrap items-baseline gap-x-1">
+                                <span class="text-xl sm:text-2xl xl:text-[28px] font-extrabold tracking-tight text-ink"><?= e($fmtRp($silverPkg['full_print_price'])) ?></span>
+                                <span class="text-xs text-muted">/pcs</span>
+                            </div>
+                        </div>
                     </div>
-                    <ul class="space-y-3 mb-8 flex-1 text-sm text-ink">
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Minimal pesanan 12 pcs</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Desain template standar</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Bahan Dryfit Milano</span></li>
-                        <li class="flex items-start gap-2.5 text-muted"><i class="fa-solid fa-minus mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span class="line-through">Custom nama per pemain</span></li>
+
+                    <ul class="space-y-3.5 mb-8 flex-1 text-sm text-ink leading-relaxed">
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>
+                                Bahan <strong><?= e($typeA['name']) ?></strong> (<?= e(implode(', ', $typeA['materials'])) ?> — <?= $typeA['price_delta'] > 0 ? e($fmtDelta($typeA['price_delta']) . '/pcs') : 'termasuk' ?>)
+                                atau <strong><?= e($typeB['name']) ?></strong> (<?= e(implode(', ', $typeB['materials'])) ?> — <span class="font-mono text-xs font-semibold text-ink tabular-nums"><?= e($fmtDelta($typeB['price_delta'])) ?>/pcs</span>)
+                            </span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>
+                                Opsi tambahan <strong><?= e($logoBordir['name']) ?></strong> (<span class="font-mono text-xs font-semibold text-ink tabular-nums"><?= e($fmtDelta($logoBordir['price_delta'])) ?>/pcs</span>)
+                            </span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>Rincian ukuran lengkap <strong><?= e($sizeRangeLabel) ?></strong></span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>Pelacakan produksi <strong>9 tahap</strong> secara real-time</span>
+                        </li>
                     </ul>
-                    <a href="<?= e(route('custom-order.form')) ?>" class="btn-press w-full inline-flex items-center justify-center min-h-[44px] bg-white hover:bg-gray-50 border border-gray-500 text-ink font-semibold py-2.5 rounded-lg text-sm">
-                        Pilih Starter
+
+                    <a href="<?= e(route('custom-order.form', ['package' => 'silver'])) ?>" class="btn-press w-full inline-flex items-center justify-center min-h-[46px] bg-ink hover:bg-gray-800 text-white font-semibold px-6 py-3 rounded-lg text-sm">
+                        Pesan Paket Silver
                     </a>
+                </article>
+
+                <!-- Paket Gold (Featured Editorial Highlight) -->
+                <article class="p-7 sm:p-8 rounded-xl bg-white border border-[#005BB5] ring-1 ring-[#005BB5] flex flex-col">
+                    <div class="flex items-baseline justify-between gap-3">
+                        <h3 class="text-xl font-extrabold tracking-tight text-ink"><?= e($goldPkg['name']) ?></h3>
+                        <span class="font-mono text-xs font-bold uppercase tracking-wider text-accent">Pilihan Utama</span>
+                    </div>
+                    <p class="text-pretty text-sm text-muted mt-2 mb-6 leading-relaxed">
+                        <?= e($goldPkg['description']) ?>
+                    </p>
+
+                    <!-- 2-Column Price Strip -->
+                    <div class="grid grid-cols-2 gap-4 py-5 mb-6 border-y border-gray-200 tabular-nums">
+                        <div class="pr-4 border-r border-gray-200">
+                            <div class="text-xs font-semibold uppercase tracking-wider text-muted">Half Print</div>
+                            <div class="mt-1.5 flex flex-wrap items-baseline gap-x-1">
+                                <span class="text-xl sm:text-2xl xl:text-[28px] font-extrabold tracking-tight text-ink"><?= e($fmtRp($goldPkg['half_print_price'])) ?></span>
+                                <span class="text-xs text-muted">/pcs</span>
+                            </div>
+                        </div>
+                        <div class="pl-1">
+                            <div class="text-xs font-semibold uppercase tracking-wider text-muted">Full Print</div>
+                            <div class="mt-1.5 flex flex-wrap items-baseline gap-x-1">
+                                <span class="text-xl sm:text-2xl xl:text-[28px] font-extrabold tracking-tight text-ink"><?= e($fmtRp($goldPkg['full_print_price'])) ?></span>
+                                <span class="text-xs text-muted">/pcs</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <ul class="space-y-3.5 mb-8 flex-1 text-sm text-ink leading-relaxed">
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>
+                                Semua pilihan bahan <strong><?= e($typeA['name']) ?></strong> (<span class="font-mono text-xs font-semibold text-ink tabular-nums"><?= e($fmtDelta($typeA['price_delta'])) ?></span>) &amp; <strong><?= e($typeB['name']) ?></strong> (<span class="font-mono text-xs font-semibold text-ink tabular-nums"><?= e($fmtDelta($typeB['price_delta'])) ?>/pcs</span>)
+                            </span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>
+                                Opsi tambahan <strong><?= e($logoRubber['name']) ?></strong> (<span class="font-mono text-xs font-semibold text-ink tabular-nums"><?= e($fmtDelta($logoRubber['price_delta'])) ?>/pcs</span>)
+                            </span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>
+                                Pilihan Kerah Gold (<?php foreach ($goldCollars as $idx => $collar): ?><?= $idx > 0 ? ', ' : '' ?><?= e($collar['name']) ?> <span class="font-mono text-xs font-semibold text-ink tabular-nums"><?= e($fmtDelta($collar['price_delta'])) ?></span><?php endforeach; ?>)
+                            </span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>
+                                Opsi <strong><?= e($goldButton['name']) ?></strong> (<span class="font-mono text-xs font-semibold text-ink tabular-nums"><?= e($fmtDelta($goldButton['price_delta'])) ?>/pcs</span> untuk semua kerah Gold)
+                            </span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                            <i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i>
+                            <span>Rincian ukuran lengkap <strong><?= e($sizeRangeLabel) ?></strong> &amp; pelacakan produksi 9 tahap</span>
+                        </li>
+                    </ul>
+
+                    <a href="<?= e(route('custom-order.form', ['package' => 'gold'])) ?>" class="btn-press w-full inline-flex items-center justify-center min-h-[46px] bg-accent hover:bg-accentHover text-white font-semibold px-6 py-3 rounded-lg text-sm">
+                        Pesan Paket Gold
+                    </a>
+                </article>
+            </div>
+
+            <!-- Architectural Summary Grid: Rincian Pilihan Bahan & Opsi Tambahan -->
+            <div class="rounded-xl bg-white border border-gray-200 overflow-hidden">
+                <div class="px-6 sm:px-8 py-5 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                        <h3 class="text-sm sm:text-base font-bold text-ink">Rincian Pilihan Bahan &amp; Opsi Tambahan</h3>
+                        <p class="text-xs text-muted mt-0.5">Tambahan biaya per pcs dihitung transparan sesuai spesifikasi pesanan Anda.</p>
+                    </div>
+                    <span class="font-mono text-xs font-medium text-muted tabular-nums">Ukuran standar <?= e($sizeRangeLabel) ?></span>
                 </div>
 
-                <!-- Pro -->
-                <div class="p-7 rounded-xl bg-white border border-gray-200 border-t-4 border-t-accent flex flex-col">
-                    <div class="flex items-center justify-between gap-2">
-                        <h3 class="text-base font-bold text-ink">Pro</h3>
-                        <span class="text-xs font-bold text-accent">Paling Populer</span>
+                <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-gray-200">
+                    <!-- Column 1: Bahan Tipe A & B -->
+                    <div class="p-6 sm:p-7 space-y-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">01 · Bahan Tipe A &amp; B</span>
+                            <span class="text-xs text-muted">Silver &amp; Gold</span>
+                        </div>
+                        <ul class="space-y-4 text-sm">
+                            <li class="space-y-1">
+                                <div class="flex items-baseline justify-between gap-3">
+                                    <span class="font-semibold text-ink"><?= e($typeA['name']) ?></span>
+                                    <span class="font-mono text-xs font-semibold text-ink tabular-nums shrink-0"><?= e($fmtDelta($typeA['price_delta'])) ?>/pcs</span>
+                                </div>
+                                <p class="text-xs text-muted leading-relaxed"><?= e(implode(', ', $typeA['materials'])) ?></p>
+                            </li>
+                            <li class="pt-3 border-t border-gray-100 space-y-1">
+                                <div class="flex items-baseline justify-between gap-3">
+                                    <span class="font-semibold text-ink"><?= e($typeB['name']) ?></span>
+                                    <span class="font-mono text-xs font-semibold text-ink tabular-nums shrink-0"><?= e($fmtDelta($typeB['price_delta'])) ?>/pcs</span>
+                                </div>
+                                <p class="text-xs text-muted leading-relaxed"><?= e(implode(', ', $typeB['materials'])) ?></p>
+                            </li>
+                        </ul>
                     </div>
-                    <p class="text-xs text-muted mt-1.5 mb-6">Pilihan utama untuk tim kompetisi dan komunitas.</p>
-                    <div class="pb-6 mb-6 border-b border-gray-200 flex items-baseline gap-1 tabular-nums">
-                        <span class="text-3xl font-extrabold tracking-tight text-ink">Rp 185.000</span>
-                        <span class="text-xs text-muted">/ pcs</span>
-                    </div>
-                    <ul class="space-y-3 mb-8 flex-1 text-sm text-ink">
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Minimal pesanan 24 pcs</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Gratis desain custom 1 opsi</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Bahan Premium Anti-UV</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Custom nama &amp; nomor per pemain</span></li>
-                    </ul>
-                    <a href="<?= e(route('custom-order.form')) ?>" class="btn-press w-full inline-flex items-center justify-center min-h-[44px] bg-accent hover:bg-accentHover text-white font-semibold py-2.5 rounded-lg text-sm">
-                        Pilih Pro
-                    </a>
-                </div>
 
-                <!-- Business -->
-                <div class="p-7 rounded-xl bg-white border border-gray-200 flex flex-col">
-                    <div class="flex items-center justify-between gap-2">
-                        <h3 class="text-base font-bold text-ink">Business</h3>
-                        <span class="font-mono text-xs text-muted tabular-nums">Min. 100 pcs</span>
+                    <!-- Column 2: Tambahan Logo -->
+                    <div class="p-6 sm:p-7 space-y-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">02 · Tambahan Logo</span>
+                            <span class="text-xs text-muted">Opsional</span>
+                        </div>
+                        <ul class="space-y-4 text-sm">
+                            <li class="space-y-1">
+                                <div class="flex items-baseline justify-between gap-3">
+                                    <span class="font-semibold text-ink"><?= e($logoBordir['name']) ?></span>
+                                    <span class="font-mono text-xs font-semibold text-ink tabular-nums shrink-0"><?= e($fmtDelta($logoBordir['price_delta'])) ?>/pcs</span>
+                                </div>
+                                <p class="text-xs text-muted">Tersedia pada <?= e($silverPkg['name']) ?></p>
+                            </li>
+                            <li class="pt-3 border-t border-gray-100 space-y-1">
+                                <div class="flex items-baseline justify-between gap-3">
+                                    <span class="font-semibold text-ink"><?= e($logoRubber['name']) ?></span>
+                                    <span class="font-mono text-xs font-semibold text-ink tabular-nums shrink-0"><?= e($fmtDelta($logoRubber['price_delta'])) ?>/pcs</span>
+                                </div>
+                                <p class="text-xs text-muted">Tersedia pada <?= e($goldPkg['name']) ?></p>
+                            </li>
+                        </ul>
                     </div>
-                    <p class="text-xs text-muted mt-1.5 mb-6">Kapasitas besar untuk akademi, event, dan korporasi.</p>
-                    <div class="pb-6 mb-6 border-b border-gray-200 flex items-baseline gap-1 tabular-nums">
-                        <span class="text-3xl font-extrabold tracking-tight text-ink">Rp 140.000</span>
-                        <span class="text-xs text-muted">/ pcs</span>
+
+                    <!-- Column 3: Kerah & Kancing Khusus Gold -->
+                    <div class="p-6 sm:p-7 space-y-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">03 · Kerah &amp; Kancing</span>
+                            <span class="text-xs text-muted">Khusus Gold</span>
+                        </div>
+                        <ul class="space-y-2.5 text-sm">
+                            <li class="flex items-baseline justify-between gap-3">
+                                <span class="text-muted"><?= e($standardCollar['name']) ?></span>
+                                <span class="font-mono text-xs font-semibold text-muted tabular-nums shrink-0"><?= e($fmtDelta($standardCollar['price_delta'])) ?>/pcs</span>
+                            </li>
+                            <?php foreach ($goldCollars as $collar): ?>
+                            <li class="flex items-baseline justify-between gap-3">
+                                <span class="font-semibold text-ink"><?= e($collar['name']) ?></span>
+                                <span class="font-mono text-xs font-semibold text-ink tabular-nums shrink-0"><?= e($fmtDelta($collar['price_delta'])) ?>/pcs</span>
+                            </li>
+                            <?php endforeach; ?>
+                            <li class="pt-3 mt-1 border-t border-gray-100 space-y-1">
+                                <div class="flex items-baseline justify-between gap-3">
+                                    <span class="font-semibold text-ink"><?= e($goldButton['name']) ?></span>
+                                    <span class="font-mono text-xs font-semibold text-ink tabular-nums shrink-0"><?= e($fmtDelta($goldButton['price_delta'])) ?>/pcs</span>
+                                </div>
+                                <p class="text-xs text-muted">Berlaku untuk semua variasi kerah Gold</p>
+                            </li>
+                        </ul>
                     </div>
-                    <ul class="space-y-3 mb-8 flex-1 text-sm text-ink">
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Minimal pesanan 100 pcs</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Custom desain tanpa batas revisi</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Akses prioritas antrean produksi</span></li>
-                        <li class="flex items-start gap-2.5"><i class="fa-solid fa-check text-accent mt-1 text-xs flex-shrink-0" aria-hidden="true"></i><span>Gratis ongkos kirim se-Indonesia</span></li>
-                    </ul>
-                    <?php $waSales = preg_replace('/[^0-9]/', '', (string) \App\Models\Setting::getValue('whatsapp_number', '6281234567890')) ?: '6281234567890'; ?>
-                    <a href="https://wa.me/<?= e($waSales) ?>" target="_blank" rel="noopener noreferrer" class="btn-press w-full inline-flex items-center justify-center min-h-[44px] bg-white hover:bg-gray-50 border border-gray-500 text-ink font-semibold py-2.5 rounded-lg text-sm">
-                        Hubungi Sales
-                    </a>
                 </div>
             </div>
         </div>

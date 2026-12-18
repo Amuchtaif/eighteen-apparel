@@ -11,7 +11,7 @@ class Attendance extends Model
         'employee_id', 'office_id', 'work_shift_id',
         'check_in_time', 'check_in_latitude', 'check_in_longitude', 'check_in_distance', 'check_in_photo',
         'check_out_time', 'check_out_latitude', 'check_out_longitude', 'check_out_distance', 'check_out_photo',
-        'attendance_status', 'ip_address', 'user_agent', 'device_info', 'notes',
+        'attendance_status', 'location_validation_status', 'ip_address', 'user_agent', 'device_info', 'notes',
     ];
     protected static array $casts = [
         'check_in_time' => 'datetime',
