@@ -313,9 +313,13 @@
     <section aria-label="Log absensi terkini" class="animate-fade-in-up animate-fade-in-up-delay-3" id="recent-log-section">
         <div class="flex items-center justify-between mb-3">
             <h2 class="text-sm font-bold text-[#111827]">Log Terkini</h2>
-            <?php if (can_any(['attendance.view', 'attendance.manage'])): ?>
-                <a href="<?= e(route('attendances.index')) ?>" class="text-xs font-semibold text-[#005BB5] hover:text-[#004891] hover:underline transition-colors">
-                    Lihat semua riwayat
+            <?php if ($showAllLogs): ?>
+                <a href="<?= e(route('employee.dashboard')) ?>#recent-log-section" class="text-xs font-semibold text-[#005BB5] hover:text-[#004891] hover:underline transition-colors">
+                    Ringkas
+                </a>
+            <?php elseif ($totalLogs > 3): ?>
+                <a href="<?= e(route('employee.dashboard')) ?>?logs=all#recent-log-section" class="text-xs font-semibold text-[#005BB5] hover:text-[#004891] hover:underline transition-colors">
+                    Lihat semua (<?= e($totalLogs) ?>)
                 </a>
             <?php endif; ?>
         </div>
@@ -386,6 +390,16 @@
                 </div>
             <?php endif; ?>
         </div>
+
+        <?php if (!$showAllLogs && $totalLogs > 3): ?>
+            <a href="<?= e(route('employee.dashboard')) ?>?logs=all#recent-log-section"
+               class="mt-3 flex items-center justify-center gap-2 min-h-[44px] w-full rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-xs font-bold text-[#005BB5] transition-colors">
+                <i class="fa-solid fa-list text-[11px]" aria-hidden="true"></i>
+                Lihat semua riwayat (<?= e($totalLogs) ?> hari)
+            </a>
+        <?php elseif ($showAllLogs && $totalLogs > 100): ?>
+            <p class="mt-3 text-center text-[11px] text-[#4B5563]">Menampilkan 100 data terbaru dari <?= e($totalLogs) ?>.</p>
+        <?php endif; ?>
     </section>
 
     <div class="h-2"></div>

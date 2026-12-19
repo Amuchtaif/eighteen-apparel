@@ -135,8 +135,14 @@ class EmployeeController extends Controller
             $progressPercent = min(100, round(($hoursWorked / 8) * 100));
         }
 
+        $showAllLogs = (($_GET['logs'] ?? '') === 'all');
+        $totalLogs = (int) (Database::fetch(
+            'SELECT COUNT(*) AS c FROM attendances WHERE employee_id = ?',
+            [$employee->id]
+        )['c'] ?? 0);
+        $logLimit = $showAllLogs ? 100 : 3;
         $recentLogs = Attendance::hydrateMany(Database::fetchAll(
-            'SELECT * FROM attendances WHERE employee_id = ? ORDER BY check_in_time DESC LIMIT 5',
+            'SELECT * FROM attendances WHERE employee_id = ? ORDER BY check_in_time DESC LIMIT ' . $logLimit,
             [$employee->id]
         ));
 
@@ -151,6 +157,8 @@ class EmployeeController extends Controller
             'overtimeHours',
             'progressPercent',
             'recentLogs',
+            'showAllLogs',
+            'totalLogs',
             'offices'
         ));
     }
