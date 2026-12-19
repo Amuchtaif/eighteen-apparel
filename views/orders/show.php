@@ -3,11 +3,34 @@
 <?php \Core\View::section('title', "Ruang Kerja Pesanan {$order->kode_order} - Eighteen ERP"); ?>
 
 <?php \Core\View::section('content'); ?>
-<div class="space-y-8" x-data="{ activeTab: window.location.hash ? window.location.hash.substring(1) : 'overview', lightboxOpen: false, lightboxImg: '', setTab(tab) { this.activeTab = tab; window.location.hash = tab; } }" x-init="window.addEventListener('hashchange', () => activeTab = window.location.hash ? window.location.hash.substring(1) : 'overview')">
+<?php
+    $canEditOrder = can('orders.edit');
+    $canViewFinancials = can_any(['payments.view', 'payments.manage', 'orders.create', 'orders.edit']);
+    $canEditPlayers = can_any(['orders.edit', 'order_items.edit']);
+    $canUploadDesign = can_any(['orders.edit', 'production_design.submit']);
+    $defaultTab = (!can('orders.edit') && can('production.view')) ? 'production' : 'overview';
+    $allowedTabsJs = $canViewFinancials
+        ? "['overview','players','designs','production','financials']"
+        : "['overview','players','designs','production']";
+?>
+<div class="space-y-8"
+     x-data="{
+         allowedTabs: <?= $allowedTabsJs ?>,
+         defaultTab: '<?= e($defaultTab) ?>',
+         activeTab: (window.location.hash && <?= $allowedTabsJs ?>.includes(window.location.hash.substring(1))) ? window.location.hash.substring(1) : '<?= e($defaultTab) ?>',
+         lightboxOpen: false,
+         lightboxImg: '',
+         setTab(tab) {
+             if (!this.allowedTabs.includes(tab)) return;
+             this.activeTab = tab;
+             window.location.hash = tab;
+         }
+     }"
+     x-init="window.addEventListener('hashchange', () => { const h = window.location.hash ? window.location.hash.substring(1) : ''; activeTab = allowedTabs.includes(h) ? h : defaultTab; })">
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="flex items-center space-x-3">
-            <a href="<?= e(route('orders.index')) ?>" class="text-[#4B5563] hover:text-[#111827] transition-colors">
+            <a href="<?= e(route('orders.index')) ?>" class="text-[#4B5563] hover:text-[#111827] transition-colors" aria-label="Kembali ke daftar pesanan">
                 <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                 </svg>
@@ -17,11 +40,13 @@
                 <p class="text-sm text-[#4B5563] mt-1">Ruang kerja pesanan aktif untuk <span class="font-mono font-bold text-[#005BB5]"><?= e($order->kode_order) ?></span>.</p>
             </div>
         </div>
-        <div class="flex items-center space-x-3">
-            <a href="<?= e(route('orders.index', ['edit' => $order->id])) ?>" class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-gray-200 rounded-lg shadow-sm hover:bg-[#FAFAFA] transition-colors">
-                Ubah Detail Umum
-            </a>
-        </div>
+        <?php if ($canEditOrder): ?>
+            <div class="flex items-center space-x-3">
+                <a href="<?= e(route('orders.index', ['edit' => $order->id])) ?>" class="inline-flex items-center justify-center px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-gray-200 rounded-lg shadow-sm hover:bg-[#FAFAFA] transition-colors">
+                    Ubah Detail Umum
+                </a>
+            </div>
+        <?php endif; ?>
     </div>
 
     <!-- Tabs Navigation -->
@@ -47,18 +72,20 @@
                 class="whitespace-nowrap py-4 px-1 border-b-2 font-bold text-sm cursor-pointer transition-colors focus:outline-none">
                 Progres Produksi
             </button>
-            <button @click="setTab('financials')" 
-                :class="activeTab === 'financials' ? 'border-[#005BB5] text-[#005BB5]' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'" 
-                class="whitespace-nowrap py-4 px-1 border-b-2 font-bold text-sm cursor-pointer transition-colors focus:outline-none">
-                Faktur & Pembayaran
-            </button>
+            <?php if ($canViewFinancials): ?>
+                <button @click="setTab('financials')" 
+                    :class="activeTab === 'financials' ? 'border-[#005BB5] text-[#005BB5]' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'" 
+                    class="whitespace-nowrap py-4 px-1 border-b-2 font-bold text-sm cursor-pointer transition-colors focus:outline-none">
+                    Faktur & Pembayaran
+                </button>
+            <?php endif; ?>
         </nav>
     </div>
 
     <!-- Tabs Content -->
     <div>
         <!-- TAB: OVERVIEW -->
-        <div x-show="activeTab === 'overview'" class="space-y-8">
+        <div x-show="activeTab === 'overview'" class="space-y-8"<?= $defaultTab !== 'overview' ? ' style="display: none;"' : '' ?>>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
                 <!-- Metadata details -->
                 <div class="md:col-span-2 bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-6">
@@ -390,18 +417,29 @@
             </div>
 
             <div class="bg-white rounded-xl border border-gray-200 p-6 space-y-4 shadow-sm" x-data="playerRepeater(<?= e(json_encode($order->players)) ?>)">
-                <div class="flex items-center justify-between border-b border-gray-200 pb-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3">
                     <div>
                         <h3 class="text-base font-bold text-slate-800">Daftar Pemain (<?= e($order->nama_team ?? '-') ?>)</h3>
-                        <p class="text-xs text-slate-400 mt-0.5">Jumlah dikonfigurasi: <span x-text="players.length"></span> dari <?= e($order->qty_esti) ?> unit estimasi</p>
+                        <p class="text-xs text-slate-400 mt-0.5">Jumlah dikonfigurasi: <span class="font-mono tabular-nums" x-text="players.length"></span> dari <span class="font-mono tabular-nums"><?= e($order->qty_esti) ?></span> unit estimasi</p>
                     </div>
-                    <button type="button" @click="addPlayerRow()" class="inline-flex items-center px-3 py-1.5 text-xs font-bold text-[#005BB5] bg-[#005BB5]/10 rounded-lg hover:bg-[#005BB5]/20 transition-colors">
-                        + Tambah Baris Pemain
-                    </button>
+                    <?php if ($canEditPlayers): ?>
+                        <button type="button" @click="addPlayerRow()" class="inline-flex items-center px-3 py-1.5 text-xs font-bold text-[#005BB5] bg-[#005BB5]/10 rounded-lg hover:bg-[#005BB5]/20 transition-colors cursor-pointer">
+                            + Tambah Baris Pemain
+                        </button>
+                    <?php else: ?>
+                        <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-100 text-[#4B5563] border border-gray-200">
+                            <i class="fa-regular fa-eye mr-1.5 text-[11px]" aria-hidden="true"></i>
+                            Mode Hanya Lihat
+                        </span>
+                    <?php endif; ?>
                 </div>
 
-                <form action="<?= e(route('orders.update-players', $order->id)) ?>#players" method="POST" class="space-y-4">
-                    <?= csrf_field() ?>
+                <?php if ($canEditPlayers): ?>
+                    <form action="<?= e(route('orders.update-players', $order->id)) ?>#players" method="POST" class="space-y-4">
+                        <?= csrf_field() ?>
+                <?php else: ?>
+                    <div class="space-y-4">
+                <?php endif; ?>
                     <div class="overflow-x-auto">
                         <table class="min-w-full divide-y divide-gray-200 text-left text-xs">
                             <thead class="bg-[#FAFAFA]">
@@ -410,7 +448,9 @@
                                     <th class="px-4 py-2.5 w-32">Nomor</th>
                                     <th class="px-4 py-2.5 w-40">Ukuran</th>
                                     <th class="px-4 py-2.5">Catatan Baris</th>
-                                    <th class="px-4 py-2.5 text-right w-20">Aksi</th>
+                                    <?php if ($canEditPlayers): ?>
+                                        <th class="px-4 py-2.5 text-right w-20">Aksi</th>
+                                    <?php endif; ?>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-200">
@@ -418,15 +458,18 @@
                                     <tr class="hover:bg-[#FAFAFA] transition-colors">
                                         <td class="px-4 py-2">
                                             <input type="text" :name="`players[${index}][player_name]`" x-model="p.player_name" required placeholder="e.g. A. GIBRAN"
-                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-[#005BB5]">
+                                                <?= !$canEditPlayers ? 'disabled' : '' ?>
+                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-[#005BB5] disabled:bg-[#FAFAFA] disabled:text-[#4B5563] disabled:border-gray-200 disabled:cursor-not-allowed">
                                         </td>
                                         <td class="px-4 py-2">
                                             <input type="text" :name="`players[${index}][player_number]`" x-model="p.player_number" placeholder="e.g. 10"
-                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-[#005BB5]">
+                                                <?= !$canEditPlayers ? 'disabled' : '' ?>
+                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm font-mono focus:outline-none focus:ring-1 focus:ring-[#005BB5] disabled:bg-[#FAFAFA] disabled:text-[#4B5563] disabled:border-gray-200 disabled:cursor-not-allowed">
                                         </td>
                                         <td class="px-4 py-2">
                                             <select :name="`players[${index}][size]`" x-model="p.size" required
-                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-[#005BB5]">
+                                                <?= !$canEditPlayers ? 'disabled' : '' ?>
+                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-[#005BB5] disabled:bg-[#FAFAFA] disabled:text-[#4B5563] disabled:border-gray-200 disabled:cursor-not-allowed">
                                                 <option value="S">S</option>
                                                 <option value="M">M</option>
                                                 <option value="L">L</option>
@@ -437,17 +480,20 @@
                                         </td>
                                         <td class="px-4 py-2">
                                             <input type="text" :name="`players[${index}][notes]`" x-model="p.notes" placeholder="e.g. Long sleeves..."
-                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-[#005BB5]">
+                                                <?= !$canEditPlayers ? 'disabled' : '' ?>
+                                                class="w-full px-3 py-1.5 bg-white border border-gray-500 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-[#005BB5] disabled:bg-[#FAFAFA] disabled:text-[#4B5563] disabled:border-gray-200 disabled:cursor-not-allowed">
                                         </td>
-                                        <td class="px-4 py-2 text-right">
-                                            <button type="button" @click="removePlayerRow(index)" class="text-xs font-semibold text-red-600 hover:text-red-800 transition-colors">
-                                                Hapus
-                                            </button>
-                                        </td>
+                                        <?php if ($canEditPlayers): ?>
+                                            <td class="px-4 py-2 text-right">
+                                                <button type="button" @click="removePlayerRow(index)" class="text-xs font-semibold text-red-600 hover:text-red-800 transition-colors cursor-pointer">
+                                                    Hapus
+                                                </button>
+                                            </td>
+                                        <?php endif; ?>
                                     </tr>
                                 </template>
                                 <tr x-show="players.length === 0">
-                                    <td colspan="5" class="px-4 py-8 text-center text-slate-400">
+                                    <td colspan="<?= $canEditPlayers ? '5' : '4' ?>" class="px-4 py-8 text-center text-slate-400">
                                         Belum ada spesifikasi pemain yang dikonfigurasi.
                                     </td>
                                 </tr>
@@ -455,12 +501,16 @@
                         </table>
                     </div>
 
-                    <div class="flex justify-end pt-3 border-t border-gray-200">
-                        <button type="submit" class="px-4 py-2 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm transition-colors cursor-pointer">
-                            Perbarui Spesifikasi Pemain
-                        </button>
+                    <?php if ($canEditPlayers): ?>
+                        <div class="flex justify-end pt-3 border-t border-gray-200">
+                            <button type="submit" class="px-4 py-2 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm transition-colors cursor-pointer">
+                                Perbarui Spesifikasi Pemain
+                            </button>
+                        </div>
+                    </form>
+                <?php else: ?>
                     </div>
-                </form>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -472,38 +522,45 @@
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <!-- Upload form -->
-                <div class="lg:col-span-1">
-                    <div class="bg-white border border-gray-200 rounded-xl p-6 shadow-sm space-y-4">
-                        <h3 class="text-base font-bold text-[#111827] border-b border-gray-200 pb-2">Unggah Iterasi Maket</h3>
-                        <form action="<?= e(route('orders.upload-design', $order->id)) ?>#designs" method="POST" enctype="multipart/form-data" class="space-y-4">
-                            <?= csrf_field() ?>
-                            <div class="space-y-2">
-                                <label for="design_file" class="block text-sm font-semibold text-[#111827]">Berkas (Gambar/PDF, maks 10MB)</label>
-                                <input type="file" name="design_file" id="design_file" required 
-                                    class="w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#005BB5] hover:file:bg-blue-100">
-                            </div>
-                            <div class="space-y-2">
-                                <label for="file_name" class="block text-sm font-semibold text-[#111827]">Label / Judul Cetak Biru</label>
-                                <input type="text" name="file_name" id="file_name" required placeholder="e.g. Front Mockup V1" 
-                                    class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent">
-                            </div>
-                            <div class="space-y-2">
-                                <label for="design_notes" class="block text-sm font-semibold text-[#111827]">Catatan Unggah</label>
-                                <textarea name="notes" id="design_notes" rows="3" placeholder="Komentar opsional mengenai peningkatan desain..." 
-                                    class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent"></textarea>
-                            </div>
-                            <button type="submit" class="w-full py-2.5 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm transition-colors cursor-pointer">
-                                Unggah Berkas
-                            </button>
-                        </form>
+                <?php if ($canUploadDesign): ?>
+                    <!-- Upload form -->
+                    <div class="lg:col-span-1">
+                        <div class="bg-white border border-gray-200 rounded-xl p-6 shadow-sm space-y-4">
+                            <h3 class="text-base font-bold text-[#111827] border-b border-gray-200 pb-2">Unggah Iterasi Maket</h3>
+                            <form action="<?= e(route('orders.upload-design', $order->id)) ?>#designs" method="POST" enctype="multipart/form-data" class="space-y-4">
+                                <?= csrf_field() ?>
+                                <?php \Core\View::includePartial('partials.premium-upload', [
+                                    'id'       => 'design_file',
+                                    'name'     => 'design_file',
+                                    'label'    => 'Berkas Desain / Maket',
+                                    'hint'     => 'Format JPG, PNG, PDF · Maksimal 10 MB',
+                                    'accept'   => '.jpg,.jpeg,.png,.pdf',
+                                    'required' => true,
+                                    'maxMb'    => 10,
+                                    'compact'  => false,
+                                ]); ?>
+                                <div class="space-y-2">
+                                    <label for="file_name" class="block text-sm font-semibold text-[#111827]">Label / Judul Cetak Biru</label>
+                                    <input type="text" name="file_name" id="file_name" required placeholder="e.g. Front Mockup V1" 
+                                        class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent">
+                                </div>
+                                <div class="space-y-2">
+                                    <label for="design_notes" class="block text-sm font-semibold text-[#111827]">Catatan Unggah</label>
+                                    <textarea name="notes" id="design_notes" rows="3" placeholder="Komentar opsional mengenai peningkatan desain..." 
+                                        class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent"></textarea>
+                                </div>
+                                <button type="submit" class="w-full py-2.5 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm transition-colors cursor-pointer">
+                                    Unggah Berkas
+                                </button>
+                            </form>
+                        </div>
                     </div>
-                </div>
+                <?php endif; ?>
 
                 <!-- File listing -->
-                <div class="lg:col-span-2 space-y-4">
+                <div class="<?= $canUploadDesign ? 'lg:col-span-2' : 'lg:col-span-3' ?> space-y-4">
                     <h3 class="text-base font-bold text-[#111827]">Riwayat Versi</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div class="grid grid-cols-1 <?= $canUploadDesign ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3' ?> gap-4">
                         <?php $__empty_1 = true; $loop = (object)['iteration' => 0, 'index' => -1]; foreach ($order->designFiles as $file): $__empty_1 = false; $loop->iteration++; $loop->index++; ?>
                             <div class="bg-white border border-gray-200 rounded-xl p-4 shadow-sm flex flex-col justify-between space-y-4">
                                 <div class="space-y-2">
@@ -518,17 +575,21 @@
                                 
                                 <?php
                                     $extension = strtolower(pathinfo($file->file_path, PATHINFO_EXTENSION));
-                                    $isImg = in_array($extension, ['jpg', 'jpeg', 'png', 'gif']);
+                                    $isImg = in_array($extension, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true);
+                                    $isPdf = ($extension === 'pdf');
+                                    $filePublicUrl = asset('storage/' . $file->file_path);
                                 ?>
                                 <div class="flex gap-2">
-                                    <?php if ($isImg): ?>
-                                        <button type="button" @click="lightboxImg = '<?= e(asset('storage/' . $file->file_path)) ?>'; lightboxOpen = true"
-                                            class="flex-1 inline-flex items-center justify-center py-2 text-xs font-bold text-slate-650 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer">
+                                    <?php if ($isImg || $isPdf): ?>
+                                        <button type="button"
+                                            @click="$dispatch('app:preview-file', { url: '<?= e($filePublicUrl) ?>', name: <?= e(json_encode((string) $file->file_name, JSON_UNESCAPED_UNICODE)) ?>, ext: '<?= e(strtoupper($extension)) ?>', isImage: <?= $isImg ? 'true' : 'false' ?>, isPdf: <?= $isPdf ? 'true' : 'false' ?> })"
+                                            class="flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-bold text-[#111827] bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer">
+                                            <i class="fa-solid <?= $isPdf ? 'fa-file-pdf text-red-600' : 'fa-eye text-[#005BB5]' ?> text-[11px]" aria-hidden="true"></i>
                                             Pratinjau
                                         </button>
                                     <?php endif; ?>
-                                    <a href="<?= e(asset('storage/' . $file->file_path)) ?>" target="_blank" download 
-                                        class="<?= e($isImg ? 'flex-1' : 'w-full') ?> inline-flex items-center justify-center py-2 text-xs font-bold text-[#005BB5] bg-[#005BB5]/10 rounded-lg hover:bg-[#005BB5]/20 transition-colors">
+                                    <a href="<?= e($filePublicUrl) ?>" target="_blank" download 
+                                        class="<?= e(($isImg || $isPdf) ? 'flex-1' : 'w-full') ?> inline-flex items-center justify-center py-2 text-xs font-bold text-[#005BB5] bg-[#005BB5]/10 rounded-lg hover:bg-[#005BB5]/20 transition-colors">
                                         <svg class="mr-1.5 h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                                             <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
                                         </svg>
@@ -537,7 +598,7 @@
                                 </div>
                             </div>
                         <?php endforeach; if ($__empty_1): ?>
-                            <div class="sm:col-span-2 text-center text-slate-400 py-12 bg-white rounded-xl border border-gray-200">
+                            <div class="<?= $canUploadDesign ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-3' ?> text-center text-slate-400 py-12 bg-white rounded-xl border border-gray-200">
                                 Belum ada berkas maket yang diunggah.
                               </div>
                         <?php endif; ?>
@@ -566,18 +627,21 @@
                                     
                                     <?php
                                         $extension = strtolower(pathinfo($attachment->file_name, PATHINFO_EXTENSION));
-                                        $isImage = in_array($extension, ['jpg', 'jpeg', 'png']);
+                                        $isImage = in_array($extension, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true);
+                                        $isPdf = ($extension === 'pdf');
+                                        $attPublicUrl = asset('storage/' . $attachment->file_path);
                                     ?>
 
                                     <?php if ($isImage): ?>
-                                        <div @click="lightboxImg = '<?= e(asset('storage/' . $attachment->file_path)) ?>'; lightboxOpen = true"
+                                        <div @click="$dispatch('app:preview-file', { url: '<?= e($attPublicUrl) ?>', name: <?= e(json_encode((string) $attachment->file_name, JSON_UNESCAPED_UNICODE)) ?>, ext: '<?= e(strtoupper($extension)) ?>', isImage: true, isPdf: false })"
                                              class="aspect-video w-full rounded-lg overflow-hidden border border-slate-100 bg-slate-50 flex items-center justify-center cursor-pointer">
-                                            <img src="<?= e(asset('storage/' . $attachment->file_path)) ?>" alt="<?= e($attachment->file_name) ?>" class="object-cover w-full h-full hover:scale-105 transition-transform duration-300">
+                                            <img src="<?= e($attPublicUrl) ?>" alt="<?= e($attachment->file_name) ?>" class="object-cover w-full h-full hover:scale-105 transition-transform duration-300">
                                         </div>
                                     <?php else: ?>
-                                        <div class="aspect-video w-full rounded-lg border border-slate-100 bg-slate-50 flex flex-col items-center justify-center text-slate-400">
-                                            <i class="fa-solid fa-file text-2xl mb-1 text-red-500"></i>
-                                            <span class="text-[9px] font-bold uppercase"><?= e($extension) ?></span>
+                                        <div @click="$dispatch('app:preview-file', { url: '<?= e($attPublicUrl) ?>', name: <?= e(json_encode((string) $attachment->file_name, JSON_UNESCAPED_UNICODE)) ?>, ext: '<?= e(strtoupper($extension)) ?>', isImage: false, isPdf: <?= $isPdf ? 'true' : 'false' ?> })"
+                                             class="aspect-video w-full rounded-lg border border-slate-100 bg-slate-50 flex flex-col items-center justify-center text-slate-400 cursor-pointer hover:border-[#005BB5]/40 transition-colors">
+                                            <i class="fa-solid <?= $isPdf ? 'fa-file-pdf text-red-500' : 'fa-file-lines text-[#005BB5]' ?> text-2xl mb-1"></i>
+                                            <span class="text-[9px] font-bold uppercase font-mono text-[#111827]"><?= e($extension) ?></span>
                                         </div>
                                     <?php endif; ?>
 
@@ -588,18 +652,13 @@
                                 </div>
 
                                 <div class="flex gap-2">
-                                    <?php if ($isImage): ?>
-                                        <button type="button" @click="lightboxImg = '<?= e(asset('storage/' . $attachment->file_path)) ?>'; lightboxOpen = true"
-                                                class="flex-1 inline-flex items-center justify-center py-2 text-xs font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer">
-                                            Pratinjau
-                                        </button>
-                                    <?php else: ?>
-                                        <a href="<?= e(asset('storage/' . $attachment->file_path)) ?>" target="_blank"
-                                           class="flex-1 inline-flex items-center justify-center py-2 text-xs font-bold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors">
-                                            Pratinjau
-                                        </a>
-                                    <?php endif; ?>
-                                    <a href="<?= e(asset('storage/' . $attachment->file_path)) ?>" download
+                                    <button type="button"
+                                            @click="$dispatch('app:preview-file', { url: '<?= e($attPublicUrl) ?>', name: <?= e(json_encode((string) $attachment->file_name, JSON_UNESCAPED_UNICODE)) ?>, ext: '<?= e(strtoupper($extension)) ?>', isImage: <?= $isImage ? 'true' : 'false' ?>, isPdf: <?= $isPdf ? 'true' : 'false' ?> })"
+                                            class="flex-1 inline-flex items-center justify-center gap-1 py-2 text-xs font-bold text-[#111827] bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer">
+                                        <i class="fa-solid fa-eye text-[10px] text-[#005BB5]" aria-hidden="true"></i>
+                                        Pratinjau
+                                    </button>
+                                    <a href="<?= e($attPublicUrl) ?>" download
                                        class="flex-1 inline-flex items-center justify-center py-2 text-xs font-bold text-[#005BB5] bg-[#005BB5]/10 rounded-lg hover:bg-[#005BB5]/20 transition-colors">
                                         Unduh
                                     </a>
@@ -616,10 +675,11 @@
         </div>
 
         <!-- TAB: PRODUCTION PROGRESS -->
-        <div x-show="activeTab === 'production'" class="space-y-8" style="display: none;">
+        <div x-show="activeTab === 'production'" class="space-y-8"<?= $defaultTab !== 'production' ? ' style="display: none;"' : '' ?>>
             <?php \Core\View::includePartial('orders.partials.workflow-tab', ['order' => $order]); ?>
         </div>
 
+        <?php if ($canViewFinancials): ?>
         <!-- TAB: INVOICES & PAYMENTS -->
         <div x-show="activeTab === 'financials'" class="space-y-8" style="display: none;">
             <div>
@@ -710,6 +770,7 @@
                 <?php endif; ?>
             </div>
         </div>
+        <?php endif; ?>
     </div>
     <!-- Lightbox Modal -->
     <template x-teleport="body">

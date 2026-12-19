@@ -44,15 +44,6 @@
                        class="w-full px-4 py-2.5 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent transition-all">
             </div>
 
-            <!-- WhatsApp Website Field -->
-            <div>
-                <label for="whatsapp_number" class="block text-sm font-semibold text-[#111827] mb-1.5">Nomor WhatsApp Website (untuk Pesanan Baru) <span class="text-red-500">*</span></label>
-                <input type="text" name="whatsapp_number" id="whatsapp_number" required value="<?= e(old('whatsapp_number', $whatsappNumber)) ?>"
-                       class="w-full px-4 py-2.5 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#005BB5] focus:border-transparent transition-all"
-                       placeholder="Contoh: 6281234567890">
-                <span class="text-xs text-[#4B5563] mt-1 block">Gunakan kode negara (misal 62) di awal nomor tanpa tanda + atau spasi.</span>
-            </div>
-
             <hr class="border-gray-200 my-6" />
 
             <!-- Password Reset Section -->

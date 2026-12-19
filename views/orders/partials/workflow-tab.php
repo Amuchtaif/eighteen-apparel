@@ -7,7 +7,21 @@ $workflowStages = $wfService->ensureStagesInitialized((int) $order->id, auth_id(
 $workflowHistories = $wfService->getOrderHistories((int) $order->id);
 $deliveryRecord = $wfService->getDeliveryRecord((int) $order->id);
 $masterStages = $wfService->getActiveMasterStages();
-$assignableUsers = can('production.assign') ? $wfService->getAssignableUsers() : [];
+$currentUser = auth_user();
+$capabilities = $currentUser
+    ? $wfService->getUserStageCapabilities($currentUser)
+    : [
+        'is_coordinator'     => false,
+        'submit_stages'      => [],
+        'verify_stages'      => [],
+        'relevant_stages'    => [],
+        'submit_stage_names' => [],
+        'verify_stage_names' => [],
+        'role_label'         => 'Pegawai',
+    ];
+$isCoordinator = (bool) ($capabilities['is_coordinator'] ?? false);
+$isSpecialist = !$isCoordinator && !empty($capabilities['relevant_stages']);
+$defaultStageScope = $isSpecialist ? 'my_role' : 'all';
 
 $roleMetaByCode = [];
 foreach ($masterStages as $ms) {
@@ -39,6 +53,8 @@ $canSelfApprove = can('production.self_approve');
 $canAssignAny = can('production.assign');
 $canOverrideAny = can('production.override');
 $canRecordDelivery = can('delivery.submit') || can('delivery.verify');
+$canDeliveryViewOrAct = $isCoordinator || $canRecordDelivery || can('delivery.view');
+$assignableUsersByStage = $wfService->getAssignableUsersByStage();
 
 $wfRoute = static function (string $name, mixed $params, string $fallbackPath): string {
     try {
@@ -74,7 +90,7 @@ $defaultPickedUpAt = $deliveryRecord?->picked_up_at ? $deliveryRecord->picked_up
 $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
 ?>
 
-<div class="space-y-6">
+<div class="space-y-6" x-data="{ stageScope: '<?= e($defaultStageScope) ?>' }">
     <!-- Top Header & 9-Stage Summary Card -->
     <div class="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 shadow-sm space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -129,9 +145,12 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                         'dibatalkan'          => 'bg-slate-500 text-white',
                         default               => 'bg-gray-200 text-[#4B5563]',
                     };
+                    $stIsMyRole = in_array((string) $st->stage_code, $capabilities['relevant_stages'], true);
+                    $pillMyRoleRing = ($isSpecialist && $stIsMyRole) ? 'ring-1 ring-[#005BB5]/40' : '';
                 ?>
                 <a href="#stage-card-<?= e($st->sequence) ?>"
-                   class="group flex flex-col items-center text-center p-2 rounded-lg border transition-colors hover:border-[#005BB5] <?= e($pillBorder) ?>">
+                   <?php if ($isSpecialist && !$stIsMyRole): ?>@click="stageScope = 'all'"<?php endif; ?>
+                   class="group flex flex-col items-center text-center p-2 rounded-lg border transition-colors hover:border-[#005BB5] <?= e($pillBorder) ?> <?= e($pillMyRoleRing) ?>">
                     <span class="h-6 w-6 rounded-full flex items-center justify-center text-[11px] font-bold font-mono tabular-nums <?= e($circleBg) ?>">
                         <?php if ($st->status === 'disetujui'): ?>
                             <i class="fa-solid fa-check text-[10px]" aria-hidden="true"></i>
@@ -148,27 +167,83 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
         </div>
     </div>
 
+    <?php if ($isSpecialist): ?>
+        <?php
+            $submitNamesList = array_values($capabilities['submit_stage_names'] ?? []);
+            $verifyNamesList = array_values($capabilities['verify_stage_names'] ?? []);
+        ?>
+        <!-- Specialist Role Scope Banner & Filter Toggle -->
+        <div class="bg-white border border-blue-200 rounded-xl p-4 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="flex items-start gap-3 min-w-0">
+                <div class="h-9 w-9 rounded-lg bg-blue-50 text-[#005BB5] border border-blue-100 flex items-center justify-center shrink-0 mt-0.5">
+                    <i class="fa-solid fa-user-shield text-sm" aria-hidden="true"></i>
+                </div>
+                <div class="text-xs sm:text-sm min-w-0">
+                    <p class="font-bold text-[#111827]">
+                        Mode Peran: <span class="text-[#005BB5]"><?= e($capabilities['role_label']) ?></span>
+                    </p>
+                    <p class="text-[#4B5563] mt-0.5 leading-relaxed">
+                        <?php if (!empty($submitNamesList)): ?>
+                            Anda hanya berwenang mengerjakan tahap <strong class="text-[#111827]"><?= e(implode(', ', $submitNamesList)) ?></strong><?php if (!empty($verifyNamesList)): ?> serta memverifikasi tahap <strong class="text-[#111827]"><?= e(implode(', ', $verifyNamesList)) ?></strong><?php endif; ?>.
+                        <?php elseif (!empty($verifyNamesList)): ?>
+                            Anda berwenang memverifikasi tahap <strong class="text-[#111827]"><?= e(implode(', ', $verifyNamesList)) ?></strong>.
+                        <?php endif; ?>
+                    </p>
+                </div>
+            </div>
+
+            <div class="inline-flex items-center p-1 rounded-lg bg-[#FAFAFA] border border-gray-200 shrink-0 self-start lg:self-center" role="group" aria-label="Filter tampilan tahap sesuai peran">
+                <button type="button"
+                        @click="stageScope = 'my_role'"
+                        :class="stageScope === 'my_role' ? 'bg-[#005BB5] text-white shadow-sm' : 'text-[#4B5563] hover:text-[#111827]'"
+                        class="px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer">
+                    <i class="fa-solid fa-crosshairs mr-1.5 text-[10px]" aria-hidden="true"></i>
+                    Fokus Tahap Saya
+                </button>
+                <button type="button"
+                        @click="stageScope = 'all'"
+                        :class="stageScope === 'all' ? 'bg-[#111827] text-white shadow-sm' : 'text-[#4B5563] hover:text-[#111827]'"
+                        class="px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer">
+                    <i class="fa-solid fa-list-check mr-1.5 text-[10px]" aria-hidden="true"></i>
+                    Semua 9 Tahap (Pantau)
+                </button>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <!-- Vertical 9-Stage Stepper / Timeline -->
     <div class="space-y-4">
         <?php $prevStage = null; ?>
         <?php foreach ($workflowStages as $idx => $stage): ?>
             <?php
-                $prefix = ProductionWorkflowService::stagePermissionPrefix((string) $stage->stage_code);
+                $stageCodeStr = (string) $stage->stage_code;
                 $prevApproved = ($stage->sequence <= 1) || ($prevStage !== null && $prevStage->status === 'disetujui');
                 $isLocked = !$prevApproved && $stage->status === 'menunggu';
+                $isMyRoleStage = in_array($stageCodeStr, $capabilities['relevant_stages'], true);
 
-                $hasSubmitPerm = can("{$prefix}.submit")
-                    || ($stage->stage_code === 'input_pesanan' && (can('orders.create') || can('orders.edit')));
-                $hasVerifyPerm = can("{$prefix}.verify")
-                    || ($stage->stage_code === 'input_pesanan' && can('orders.edit'));
+                $hasSubmitPerm = $currentUser ? $wfService->canUserSubmitStage($currentUser, $stageCodeStr, false) : false;
+                $hasVerifyPerm = $currentUser ? $wfService->canUserVerifyStage($currentUser, $stageCodeStr) : false;
+
+                $isStageOwner = ($stage->assigned_to !== null && (int) $stage->assigned_to === $currentUserId);
+                $assignedToOther = ($stage->assigned_to !== null && (int) $stage->assigned_to !== $currentUserId);
 
                 $canStart = ($hasSubmitPerm || $canOverrideAny)
                     && $prevApproved
+                    && !$assignedToOther
                     && in_array($stage->status, ['menunggu', 'revisi'], true);
 
                 $canSubmitAction = $hasSubmitPerm
                     && $prevApproved
+                    && !$assignedToOther
                     && in_array($stage->status, ['diproses', 'menunggu', 'revisi'], true);
+
+                $handoverTargets = array_values(array_filter(
+                    $assignableUsersByStage[$stageCodeStr] ?? [],
+                    static fn(array $u): bool => (int) $u['id'] !== $currentUserId
+                ));
+                $canHandover = $isStageOwner
+                    && $hasSubmitPerm
+                    && in_array($stage->status, ['menunggu', 'diproses', 'revisi'], true);
 
                 $isSelfExecutor = $stage->executed_by !== null && (int) $stage->executed_by === $currentUserId;
                 $canVerify = $hasVerifyPerm
@@ -179,7 +254,11 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                     && $isSelfExecutor
                     && !$canSelfApprove;
 
-                $canAssign = $canAssignAny && !in_array($stage->status, ['disetujui', 'dibatalkan'], true);
+                $canAssign = $canAssignAny
+                    && !in_array($stage->status, ['disetujui', 'dibatalkan'], true)
+                    && !($stage->status === 'diproses' && $stage->assigned_to !== null);
+                $showDeliveryAnchor = ($stageCodeStr === 'pengiriman_pickup' && $stage8Approved && $canRecordDelivery);
+                $stageAssignableUsers = $canAssign ? ($assignableUsersByStage[$stageCodeStr] ?? []) : [];
 
                 $assignedName = $stage->assigned_to && isset($usersMap[(int) $stage->assigned_to])
                     ? $usersMap[(int) $stage->assigned_to]['name'] : null;
@@ -188,7 +267,7 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                 $verifierName = $stage->verified_by && isset($usersMap[(int) $stage->verified_by])
                     ? $usersMap[(int) $stage->verified_by]['name'] : null;
 
-                $roleLabel = $roleMetaByCode[(string) $stage->stage_code] ?? '';
+                $roleLabel = $roleMetaByCode[$stageCodeStr] ?? '';
 
                 $cardAccent = match ($stage->status) {
                     'disetujui'           => 'border-l-4 border-l-emerald-500 border-gray-200',
@@ -198,6 +277,9 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                     'dibatalkan'          => 'border-l-4 border-l-slate-400 border-slate-200 opacity-80',
                     default               => 'border-l-4 border-l-gray-300 border-gray-200',
                 };
+                if ($isMyRoleStage && !$isCoordinator) {
+                    $cardAccent .= ' ring-1 ring-[#005BB5]/30';
+                }
 
                 $stepDotClass = match ($stage->status) {
                     'disetujui'           => 'bg-emerald-600 text-white',
@@ -214,6 +296,7 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
 
             <div id="stage-card-<?= e($stage->sequence) ?>"
                  x-data="{ panel: '' }"
+                 x-show="stageScope === 'all' || <?= $isMyRoleStage ? 'true' : 'false' ?>"
                  class="bg-white border rounded-xl shadow-sm p-4 sm:p-5 transition-colors <?= e($cardAccent) ?>">
                 <div class="flex flex-col gap-4">
                     <!-- Stage Header Row -->
@@ -238,7 +321,17 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                                             <?= e($roleLabel) ?>
                                         </span>
                                     <?php endif; ?>
-                                    <?php if ($stage->stage_code === 'pola' && !empty($stage->pattern_process)): ?>
+                                    <?php if ($isMyRoleStage && !$isCoordinator): ?>
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-[#005BB5] border border-blue-200">
+                                            Tahap Anda
+                                        </span>
+                                    <?php elseif (!$isMyRoleStage && !$isCoordinator): ?>
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-gray-100 text-[#4B5563] border border-gray-200">
+                                            <i class="fa-regular fa-eye mr-1 text-[10px]" aria-hidden="true"></i>
+                                            Khusus <?= e($roleLabel !== '' ? $roleLabel : 'Role Lain') ?> (Hanya Lihat)
+                                        </span>
+                                    <?php endif; ?>
+                                    <?php if ($stageCodeStr === 'pola' && !empty($stage->pattern_process)): ?>
                                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
                                             <i class="fa-solid fa-scissors mr-1 text-[10px]" aria-hidden="true"></i>
                                             Proses Pola: <?= e(ucfirst((string) $stage->pattern_process)) ?>
@@ -268,9 +361,16 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#FAFAFA] border border-gray-200/80 rounded-lg p-3 text-xs">
                         <div>
                             <span class="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] block">Penanggung Jawab</span>
-                            <span class="font-semibold text-[#111827] mt-0.5 block">
-                                <?= e($assignedName ?? 'Belum ditugaskan') ?>
-                            </span>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                <span class="font-semibold text-[#111827]">
+                                    <?= e($assignedName ?? 'Belum ditugaskan') ?>
+                                </span>
+                                <?php if ($isStageOwner && !in_array($stage->status, ['disetujui', 'dibatalkan'], true)): ?>
+                                    <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-[#005BB5] border border-blue-200">
+                                        Tugas Anda
+                                    </span>
+                                <?php endif; ?>
+                            </div>
                         </div>
                         <div>
                             <span class="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] block">Pelaksana</span>
@@ -294,20 +394,14 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                         <div>
                             <span class="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] block">Bukti / Lampiran</span>
                             <?php if (!empty($stage->evidence_file)): ?>
+                                <?php $evUrl = storage_url($stage->evidence_file); $evIsPdf = ($evidenceExt === 'pdf'); ?>
                                 <div class="flex items-center gap-2 mt-1">
-                                    <?php if ($evidenceIsImg): ?>
-                                        <button type="button"
-                                                @click="lightboxImg = '<?= e(storage_url($stage->evidence_file)) ?>'; lightboxOpen = true"
-                                                class="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-[#005BB5] font-semibold hover:bg-blue-100 transition-colors cursor-pointer">
-                                            <i class="fa-solid fa-image mr-1 text-[10px]" aria-hidden="true"></i> Pratinjau
-                                        </button>
-                                    <?php else: ?>
-                                        <a href="<?= e(storage_url($stage->evidence_file)) ?>" target="_blank"
-                                           class="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-[#005BB5] font-semibold hover:bg-blue-100 transition-colors">
-                                            <i class="fa-solid fa-file-pdf mr-1 text-[10px]" aria-hidden="true"></i> Buka
-                                        </a>
-                                    <?php endif; ?>
-                                    <a href="<?= e(storage_url($stage->evidence_file)) ?>" download
+                                    <button type="button"
+                                            @click="$dispatch('app:preview-file', { url: '<?= e($evUrl) ?>', name: <?= e(json_encode(basename((string) $stage->evidence_file), JSON_UNESCAPED_UNICODE)) ?>, ext: '<?= e(strtoupper($evidenceExt ?: 'FILE')) ?>', isImage: <?= $evidenceIsImg ? 'true' : 'false' ?>, isPdf: <?= $evIsPdf ? 'true' : 'false' ?> })"
+                                            class="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-[#005BB5] font-semibold hover:bg-blue-100 transition-colors cursor-pointer">
+                                        <i class="fa-solid <?= $evIsPdf ? 'fa-file-pdf text-red-600' : 'fa-image' ?> mr-1 text-[10px]" aria-hidden="true"></i> Pratinjau
+                                    </button>
+                                    <a href="<?= e($evUrl) ?>" download
                                        class="text-[#4B5563] hover:text-[#111827] underline font-medium">Unduh</a>
                                 </div>
                             <?php else: ?>
@@ -353,17 +447,39 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                         </div>
                     <?php endif; ?>
 
+                    <?php if ($assignedToOther && !in_array($stage->status, ['disetujui', 'dibatalkan'], true) && ($hasSubmitPerm || $canAssignAny)): ?>
+                        <?php $ownerDisplayName = $assignedName ?: 'pegawai lain'; ?>
+                        <div class="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950 flex items-start sm:items-center gap-2.5">
+                            <i class="fa-solid fa-user-lock text-amber-700 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true"></i>
+                            <span class="leading-relaxed">
+                                Terkunci — tahap ini sedang dikerjakan/ditugaskan kepada <strong><?= e($ownerDisplayName) ?></strong>. Karyawan lain tidak dapat mengambil tahap ini kecuali <?= e($ownerDisplayName) ?> mengoper tugas kepada pegawai lain.
+                            </span>
+                        </div>
+                    <?php endif; ?>
+
                     <!-- Action Buttons Row -->
-                    <?php if ($canStart || $canSubmitAction || $canVerify || $canAssign || $canOverrideAny || ($stage->stage_code === 'pengiriman_pickup' && $stage8Approved)): ?>
+                    <?php if ($canStart || $canSubmitAction || $canHandover || $canVerify || $canAssign || $canOverrideAny || $showDeliveryAnchor): ?>
                         <div class="flex flex-wrap items-center gap-2 pt-1">
                             <?php if ($canStart): ?>
+                                <?php
+                                    if ($stage->status === 'revisi') {
+                                        $startBtnIcon = 'fa-rotate-left';
+                                        $startBtnLabel = 'Kerjakan Ulang (Revisi)';
+                                    } elseif ($stage->assigned_to === null) {
+                                        $startBtnIcon = 'fa-hand-pointer';
+                                        $startBtnLabel = 'Ambil & Kerjakan';
+                                    } else {
+                                        $startBtnIcon = 'fa-play';
+                                        $startBtnLabel = 'Mulai Kerjakan';
+                                    }
+                                ?>
                                 <form action="<?= e($wfRoute('production.stages.start', $stage->id, "/production/stages/{$stage->id}/start")) ?>" method="POST" class="inline">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="expected_version" value="<?= e((int) $stage->version) ?>">
                                     <button type="submit"
                                             class="inline-flex items-center px-3.5 py-2 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm transition-colors cursor-pointer">
-                                        <i class="fa-solid fa-play mr-1.5 text-[10px]" aria-hidden="true"></i>
-                                        <?= $stage->status === 'revisi' ? 'Kerjakan Ulang (Revisi)' : 'Mulai Kerjakan' ?>
+                                        <i class="fa-solid <?= e($startBtnIcon) ?> mr-1.5 text-[10px]" aria-hidden="true"></i>
+                                        <?= e($startBtnLabel) ?>
                                     </button>
                                 </form>
                             <?php endif; ?>
@@ -374,6 +490,15 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                                         class="inline-flex items-center px-3.5 py-2 text-xs font-bold border rounded-lg transition-colors cursor-pointer">
                                     <i class="fa-solid fa-paper-plane mr-1.5 text-[10px]" aria-hidden="true"></i>
                                     Submit Hasil
+                                </button>
+                            <?php endif; ?>
+
+                            <?php if ($canHandover): ?>
+                                <button type="button" @click="panel = (panel === 'handover' ? '' : 'handover')"
+                                        :class="panel === 'handover' ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'"
+                                        class="inline-flex items-center px-3.5 py-2 text-xs font-bold border rounded-lg transition-colors cursor-pointer">
+                                    <i class="fa-solid fa-right-left mr-1.5 text-[10px]" aria-hidden="true"></i>
+                                    Oper Tugas
                                 </button>
                             <?php endif; ?>
 
@@ -392,7 +517,7 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                                 </button>
                             <?php endif; ?>
 
-                            <?php if ($stage->stage_code === 'pengiriman_pickup' && $stage8Approved): ?>
+                            <?php if ($showDeliveryAnchor): ?>
                                 <a href="#delivery-handover-card"
                                    class="inline-flex items-center px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition-colors">
                                     <i class="fa-solid fa-truck-fast mr-1.5 text-[11px]" aria-hidden="true"></i>
@@ -464,12 +589,16 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                                               class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#005BB5]"><?= e($stage->work_notes ?? '') ?></textarea>
                                 </div>
 
-                                <div class="space-y-1.5">
-                                    <label for="evidence_file_<?= e($stage->id) ?>" class="block text-sm font-semibold text-[#111827]">Bukti Hasil (Opsional — JPG, PNG, WEBP, PDF, maks 10MB)</label>
-                                    <input type="file" name="evidence_file" id="evidence_file_<?= e($stage->id) ?>"
-                                           accept=".jpg,.jpeg,.png,.webp,.pdf"
-                                           class="w-full text-xs text-[#4B5563] file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#005BB5] hover:file:bg-blue-100">
-                                </div>
+                                <?php \Core\View::includePartial('partials.premium-upload', [
+                                    'id'       => 'evidence_file_' . $stage->id,
+                                    'name'     => 'evidence_file',
+                                    'label'    => 'Bukti Hasil Pengerjaan (Opsional)',
+                                    'hint'     => 'Format JPG, PNG, WEBP, PDF · Maksimal 10 MB',
+                                    'accept'   => '.jpg,.jpeg,.png,.webp,.pdf',
+                                    'required' => false,
+                                    'maxMb'    => 10,
+                                    'compact'  => true,
+                                ]); ?>
 
                                 <div class="flex items-center justify-end gap-2">
                                     <button type="button" @click="panel = ''"
@@ -482,6 +611,71 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                                     </button>
                                 </div>
                             </form>
+                        </div>
+                    <?php endif; ?>
+
+                    <!-- Inline Collapsible Form: OPER TUGAS (HANDOVER) -->
+                    <?php if ($canHandover): ?>
+                        <div x-show="panel === 'handover'" x-cloak class="mt-1 p-4 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-3">
+                            <div>
+                                <h4 class="text-xs font-bold text-indigo-950 uppercase tracking-wider">Oper Tugas Tahap <?= e($stage->stage_name) ?> ke Rekan Kerja</h4>
+                                <p class="text-xs text-indigo-900 mt-0.5 leading-relaxed">
+                                    Setelah tugas dioper, kendali tahap ini berpindah penuh ke pegawai tujuan dan Anda tidak lagi dapat mengubahnya.
+                                </p>
+                            </div>
+                            <?php if (!empty($handoverTargets)): ?>
+                                <form action="<?= e($wfRoute('production.stages.handover', $stage->id, "/production/stages/{$stage->id}/handover")) ?>"
+                                      method="POST" class="space-y-3">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="expected_version" value="<?= e((int) $stage->version) ?>">
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label for="handover_target_<?= e($stage->id) ?>" class="block text-sm font-semibold text-[#111827] mb-1">
+                                                Pegawai Tujuan <span class="text-red-600">*</span>
+                                            </label>
+                                            <select name="target_user_id" id="handover_target_<?= e($stage->id) ?>" required
+                                                    class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-indigo-600">
+                                                <option value="">— Pilih Rekan Kerja —</option>
+                                                <?php foreach ($handoverTargets as $u): ?>
+                                                    <option value="<?= e($u['id']) ?>">
+                                                        <?= e($u['name']) ?><?= !empty($u['role_name']) ? ' (' . e($u['role_name']) . ')' : '' ?><?= !empty($u['is_primary_role']) ? ' [Role Utama]' : '' ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label for="handover_reason_<?= e($stage->id) ?>" class="block text-sm font-semibold text-[#111827] mb-1">
+                                                Alasan Oper Tugas (Opsional)
+                                            </label>
+                                            <input type="text" name="reason" id="handover_reason_<?= e($stage->id) ?>"
+                                                   placeholder="Contoh: Pergantian shift / sedang fokus ke pesanan prioritas lain..."
+                                                   class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-indigo-600">
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center justify-end gap-2">
+                                        <button type="button" @click="panel = ''"
+                                                class="px-3.5 py-2 text-xs font-semibold text-[#4B5563] bg-white border border-gray-300 rounded-lg hover:bg-gray-50 cursor-pointer">
+                                            Batal
+                                        </button>
+                                        <button type="submit"
+                                                class="inline-flex items-center px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-colors cursor-pointer">
+                                            <i class="fa-solid fa-right-left mr-1.5 text-[10px]" aria-hidden="true"></i>
+                                            Konfirmasi Oper Tugas
+                                        </button>
+                                    </div>
+                                </form>
+                            <?php else: ?>
+                                <div class="rounded-lg border border-indigo-200 bg-white px-3.5 py-2.5 text-xs text-[#4B5563] flex items-center justify-between gap-3">
+                                    <div class="flex items-center gap-2">
+                                        <i class="fa-solid fa-circle-info text-indigo-600 shrink-0" aria-hidden="true"></i>
+                                        <span>Belum ada rekan kerja aktif lain dengan peran yang sesuai untuk tahap <strong><?= e($stage->stage_name) ?></strong>.</span>
+                                    </div>
+                                    <button type="button" @click="panel = ''"
+                                            class="px-2.5 py-1 text-xs font-semibold text-[#4B5563] bg-[#FAFAFA] border border-gray-300 rounded-md hover:bg-gray-100 cursor-pointer shrink-0">
+                                        Tutup
+                                    </button>
+                                </div>
+                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
 
@@ -553,23 +747,32 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                                 <input type="hidden" name="expected_version" value="<?= e((int) $stage->version) ?>">
                                 <div class="flex-1">
                                     <label for="assigned_to_<?= e($stage->id) ?>" class="block text-sm font-semibold text-[#111827] mb-1">Pilih Pegawai</label>
-                                    <select name="assigned_to" id="assigned_to_<?= e($stage->id) ?>" required
-                                            class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#005BB5]">
+                                    <select name="assigned_to" id="assigned_to_<?= e($stage->id) ?>" required <?= empty($stageAssignableUsers) ? 'disabled' : '' ?>
+                                            class="w-full px-3 py-2 bg-white border border-gray-500 rounded-lg text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#005BB5] disabled:bg-gray-100 disabled:text-[#4B5563]">
                                         <option value="">— Pilih Pegawai —</option>
-                                        <?php foreach ($assignableUsers as $u): ?>
+                                        <?php foreach ($stageAssignableUsers as $u): ?>
                                             <option value="<?= e($u['id']) ?>" <?= ((int) $stage->assigned_to === (int) $u['id']) ? 'selected' : '' ?>>
-                                                <?= e($u['name']) ?><?= !empty($u['role_name']) ? ' (' . e($u['role_name']) . ')' : '' ?>
+                                                <?= e($u['name']) ?><?= !empty($u['role_name']) ? ' (' . e($u['role_name']) . ')' : '' ?><?= !empty($u['is_primary_role']) ? ' — Role Utama' : '' ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
+                                    <?php if (!empty($stageAssignableUsers)): ?>
+                                        <p class="text-[11px] text-[#4B5563] mt-1">
+                                            Menampilkan pegawai sesuai role tahap <?= e($stage->stage_name) ?><?= $roleLabel !== '' ? ' (' . e($roleLabel) . ')' : '' ?>.
+                                        </p>
+                                    <?php else: ?>
+                                        <p class="text-[11px] text-amber-700 mt-1">
+                                            Belum ada pegawai aktif yang sesuai dengan role tahap <?= e($stage->stage_name) ?>.
+                                        </p>
+                                    <?php endif; ?>
                                 </div>
                                 <div class="flex items-center gap-2">
                                     <button type="button" @click="panel = ''"
                                             class="px-3.5 py-2 text-xs font-semibold text-[#4B5563] bg-white border border-gray-300 rounded-lg hover:bg-gray-50 cursor-pointer">
                                         Batal
                                     </button>
-                                    <button type="submit"
-                                            class="px-4 py-2 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm cursor-pointer">
+                                    <button type="submit" <?= empty($stageAssignableUsers) ? 'disabled' : '' ?>
+                                            class="px-4 py-2 text-xs font-bold text-white bg-[#005BB5] hover:bg-[#004891] rounded-lg shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                                         Simpan Penugasan
                                     </button>
                                 </div>
@@ -628,7 +831,9 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
     </div>
 
     <!-- Dedicated Card: Pengiriman (Kirim) / Pickup -->
-    <div id="delivery-handover-card" class="bg-white border border-gray-200 rounded-xl shadow-sm p-5 sm:p-6 space-y-5">
+    <div id="delivery-handover-card"
+         x-show="stageScope === 'all' || <?= $canDeliveryViewOrAct ? 'true' : 'false' ?>"
+         class="bg-white border border-gray-200 rounded-xl shadow-sm p-5 sm:p-6 space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-gray-200 pb-4">
             <div>
                 <h3 class="text-base font-bold text-[#111827] flex items-center gap-2">
@@ -729,21 +934,16 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                     <?php endif; ?>
 
                     <?php if (!empty($deliveryRecord->handover_proof_file)): ?>
+                        <?php $proofUrl = storage_url($deliveryRecord->handover_proof_file); $proofIsPdf = ($proofExt === 'pdf'); ?>
                         <div class="pt-2 border-t border-gray-200 flex items-center gap-3">
                             <span class="font-semibold text-[#111827]">Bukti Serah Terima:</span>
-                            <?php if ($proofIsImg): ?>
-                                <button type="button"
-                                        @click="lightboxImg = '<?= e(storage_url($deliveryRecord->handover_proof_file)) ?>'; lightboxOpen = true"
-                                        class="px-2.5 py-1 rounded bg-blue-50 text-[#005BB5] font-semibold hover:bg-blue-100 cursor-pointer">
-                                    Pratinjau Foto
-                                </button>
-                            <?php else: ?>
-                                <a href="<?= e(storage_url($deliveryRecord->handover_proof_file)) ?>" target="_blank"
-                                   class="px-2.5 py-1 rounded bg-blue-50 text-[#005BB5] font-semibold hover:bg-blue-100">
-                                    Buka Dokumen
-                                </a>
-                            <?php endif; ?>
-                            <a href="<?= e(storage_url($deliveryRecord->handover_proof_file)) ?>" download class="underline text-[#4B5563] hover:text-[#111827]">Unduh</a>
+                            <button type="button"
+                                    @click="$dispatch('app:preview-file', { url: '<?= e($proofUrl) ?>', name: <?= e(json_encode(basename((string) $deliveryRecord->handover_proof_file), JSON_UNESCAPED_UNICODE)) ?>, ext: '<?= e(strtoupper($proofExt ?: 'FILE')) ?>', isImage: <?= $proofIsImg ? 'true' : 'false' ?>, isPdf: <?= $proofIsPdf ? 'true' : 'false' ?> })"
+                                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-[#005BB5] font-semibold hover:bg-blue-100 cursor-pointer">
+                                <i class="fa-solid <?= $proofIsPdf ? 'fa-file-pdf text-red-600' : 'fa-eye' ?> text-[10px]" aria-hidden="true"></i>
+                                Pratinjau
+                            </button>
+                            <a href="<?= e($proofUrl) ?>" download class="underline text-[#4B5563] hover:text-[#111827]">Unduh</a>
                         </div>
                     <?php endif; ?>
                 </div>
@@ -859,10 +1059,16 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                     <!-- Common Proof & Notes -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <label for="handover_proof_file" class="block text-sm font-semibold text-[#111827] mb-1">Bukti Serah Terima (Opsional — JPG/PNG/WEBP/PDF)</label>
-                            <input type="file" name="handover_proof_file" id="handover_proof_file"
-                                   accept=".jpg,.jpeg,.png,.webp,.pdf"
-                                   class="w-full text-xs text-[#4B5563] file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#005BB5] hover:file:bg-blue-100">
+                            <?php \Core\View::includePartial('partials.premium-upload', [
+                                'id'       => 'handover_proof_file',
+                                'name'     => 'handover_proof_file',
+                                'label'    => 'Bukti Serah Terima (Opsional)',
+                                'hint'     => 'Format JPG, PNG, WEBP, PDF · Maksimal 10 MB',
+                                'accept'   => '.jpg,.jpeg,.png,.webp,.pdf',
+                                'required' => false,
+                                'maxMb'    => 10,
+                                'compact'  => true,
+                            ]); ?>
                         </div>
                         <div>
                             <label for="delivery_notes" class="block text-sm font-semibold text-[#111827] mb-1">Catatan Serah Terima</label>
@@ -908,6 +1114,7 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                             'revised'                        => 'bg-red-500',
                             'overridden'                     => 'bg-amber-500',
                             'submitted'                      => 'bg-amber-400',
+                            'handed_over'                    => 'bg-indigo-500',
                             'started', 'delivery_updated'    => 'bg-[#005BB5]',
                             default                          => 'bg-gray-400',
                         };
@@ -942,18 +1149,12 @@ $isHandoverDone = $wfService->hasRecordedHandover((int) $order->id);
                         <div class="flex flex-wrap items-center gap-3 mt-1 text-[11px] text-[#4B5563]">
                             <span>Oleh: <strong class="text-[#111827]"><?= e($h['actor_name'] ?? 'Sistem') ?></strong></span>
                             <?php if (!empty($h['evidence_file'])): ?>
-                                <?php if ($histIsImg): ?>
-                                    <button type="button"
-                                            @click="lightboxImg = '<?= e(storage_url((string) $h['evidence_file'])) ?>'; lightboxOpen = true"
-                                            class="text-[#005BB5] font-semibold hover:underline cursor-pointer">
-                                        Lihat Bukti
-                                    </button>
-                                <?php else: ?>
-                                    <a href="<?= e(storage_url((string) $h['evidence_file'])) ?>" target="_blank"
-                                       class="text-[#005BB5] font-semibold hover:underline">
-                                        Buka Bukti
-                                    </a>
-                                <?php endif; ?>
+                                <?php $histUrl = storage_url((string) $h['evidence_file']); $histIsPdf = ($histExt === 'pdf'); ?>
+                                <button type="button"
+                                        @click="$dispatch('app:preview-file', { url: '<?= e($histUrl) ?>', name: <?= e(json_encode(basename((string) $h['evidence_file']), JSON_UNESCAPED_UNICODE)) ?>, ext: '<?= e(strtoupper($histExt ?: 'FILE')) ?>', isImage: <?= $histIsImg ? 'true' : 'false' ?>, isPdf: <?= $histIsPdf ? 'true' : 'false' ?> })"
+                                        class="text-[#005BB5] font-semibold hover:underline cursor-pointer">
+                                    Lihat Bukti
+                                </button>
                             <?php endif; ?>
                         </div>
                     </div>

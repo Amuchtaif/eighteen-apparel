@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Setting;
 use Core\Auth;
 use Core\Request;
 use Core\Response;
@@ -13,8 +12,7 @@ class ProfileController extends Controller
     public function edit(): void
     {
         $user = Auth::user();
-        $whatsappNumber = Setting::getValue('whatsapp_number', '6281234567890');
-        view('settings.edit', compact('user', 'whatsappNumber'));
+        view('settings.edit', compact('user'));
     }
 
     public function update(Request $request): void
@@ -25,7 +23,6 @@ class ProfileController extends Controller
             'name' => 'required|string|max:255',
             'phone' => 'required|string|max:20',
             'email' => 'required|string|email|max:255|unique:users,email,' . $user->id,
-            'whatsapp_number' => 'required|string|max:50',
         ];
 
         if ($request->filled('password')) {
@@ -51,8 +48,7 @@ class ProfileController extends Controller
         }
 
         $user->update($updateData);
-        Setting::setValue('whatsapp_number', $request->input('whatsapp_number'));
 
-        redirect_route('settings.edit', [], ['success' => 'Informasi akun dan pengaturan website berhasil diperbarui.']);
+        redirect_route('settings.edit', [], ['success' => 'Informasi akun berhasil diperbarui.']);
     }
 }

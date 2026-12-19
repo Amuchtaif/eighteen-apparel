@@ -22,7 +22,7 @@ $homeRoute = ($isSuperAdmin || $isFullAccess || ($user && $user->hasRole(['Owner
 <!-- Sidebar -->
 <aside :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
        x-init="$nextTick(() => { const el = $el.querySelector('[data-sidebar-active=true]'); if (el) el.scrollIntoView({ block: 'nearest' }); })"
-       class="fixed inset-y-0 left-0 z-50 flex w-64 h-[100dvh] flex-col bg-white text-[#111827] transition-transform duration-200 ease-in-out lg:sticky lg:top-0 lg:h-[100dvh] lg:translate-x-0 lg:flex border-r border-gray-200 flex-shrink-0">
+       class="fixed inset-y-0 left-0 z-50 flex w-64 h-[100dvh] flex-col bg-white text-[#111827] transition-transform duration-200 ease-in-out lg:static lg:h-full lg:translate-x-0 lg:flex border-r border-gray-200 flex-shrink-0">
     <!-- Brand -->
     <div class="flex min-h-[64px] items-center justify-between px-5 pt-[env(safe-area-inset-top)] border-b border-gray-200 flex-shrink-0">
         <a href="<?= e($homeRoute) ?>" class="flex items-center gap-2.5 min-w-0">

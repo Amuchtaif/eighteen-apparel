@@ -9,6 +9,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OfficeController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PackageController;
@@ -60,6 +61,7 @@ Router::resource('/work-shifts', WorkShiftController::class, 'work-shifts', arra
 Router::resource('/employees', EmployeeController::class, 'employees', array_merge($panelMw, ['perm:employees.view|employees.create|employees.edit|employees.delete']), ['show']);
 Router::get('/employees/{employee}', [EmployeeController::class, 'show'], 'employees.show', array_merge($panelMw, ['perm:employees.view']));
 Router::post('/employees/{id}/full-access', [EmployeeController::class, 'toggleFullAccess'], 'employees.full-access', array_merge($panelMw, ['perm:users.full_access']));
+Router::post('/employees/{id}/reset-password', [EmployeeController::class, 'resetPassword'], 'employees.reset-password', array_merge($panelMw, ['perm:employees.edit']));
 
 Router::get('/attendances', [AttendanceController::class, 'index'], 'attendances.index', array_merge($panelMw, ['perm:attendance.view|attendance.manage']));
 
@@ -72,6 +74,7 @@ Router::post('/orders/{order}/transition', [OrderController::class, 'transitionS
 // Workflow Produksi 9 Tahap, Monitoring, & Pengiriman/Pickup (Modul C)
 Router::get('/production/monitoring', [ProductionWorkflowController::class, 'monitoring'], 'production.monitoring', array_merge($panelMw, ['perm:production.view']));
 Router::post('/production/stages/{orderStageId}/assign', [ProductionWorkflowController::class, 'assign'], 'production.stages.assign', array_merge($panelMw, ['perm:production.assign']));
+Router::post('/production/stages/{orderStageId}/handover', [ProductionWorkflowController::class, 'handover'], 'production.stages.handover', $panelMw);
 Router::post('/production/stages/{orderStageId}/start', [ProductionWorkflowController::class, 'start'], 'production.stages.start', $panelMw);
 Router::post('/production/stages/{orderStageId}/submit', [ProductionWorkflowController::class, 'submit'], 'production.stages.submit', $panelMw);
 Router::post('/production/stages/{orderStageId}/verify', [ProductionWorkflowController::class, 'verify'], 'production.stages.verify', $panelMw);
@@ -104,3 +107,8 @@ Router::resource('/settings/departments', DepartmentController::class, 'settings
 // Employee Dashboard & GPS-Only Attendance Clocking (Authenticated Staff)
 Router::get('/employee/dashboard', [EmployeeController::class, 'dashboard'], 'employee.dashboard', ['auth']);
 Router::post('/attendance', [AttendanceController::class, 'clock'], 'attendance.clock', ['auth']);
+
+// Notifikasi Workflow & Penugasan (Authenticated Staff & Admin)
+Router::get('/notifications', [NotificationController::class, 'index'], 'notifications.index', ['auth']);
+Router::post('/notifications/read-all', [NotificationController::class, 'markAllRead'], 'notifications.read-all', ['auth']);
+Router::post('/notifications/{id}/read', [NotificationController::class, 'markRead'], 'notifications.read', ['auth']);

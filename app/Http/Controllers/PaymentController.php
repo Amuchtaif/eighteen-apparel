@@ -107,7 +107,7 @@ class PaymentController extends Controller
             'amount' => 'required|numeric|min:1',
             'payment_method' => 'required|string|in:cash,bank_transfer,ewallet',
             'reference_number' => 'nullable|string|max:255',
-            'proof_file' => 'nullable|file|image|max:2048',
+            'proof_file' => 'nullable|file|mimes:jpg,jpeg,png,webp,pdf|max:5120',
             'notes' => 'nullable|string|max:1000',
         ]);
 

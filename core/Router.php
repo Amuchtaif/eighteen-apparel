@@ -136,8 +136,8 @@ class Router
         $method = $request->method();
 
         // Serve /storage/* files from storage/app/public/*
-        if ($method === 'GET' && str_starts_with($path, '/storage/')) {
-            self::serveStorageFile(substr($path, 9));
+        if (in_array($method, ['GET', 'HEAD'], true) && str_starts_with($path, '/storage/')) {
+            self::serveStorageFile(substr($path, 9), $method === 'HEAD');
         }
 
         // Verify CSRF on state-changing requests
@@ -281,7 +281,7 @@ class Router
         }
     }
 
-    private static function serveStorageFile(string $relativePath): never
+    private static function serveStorageFile(string $relativePath, bool $headOnly = false): never
     {
         $relativePath = rawurldecode($relativePath);
         $relativePath = str_replace(['..', '\\', "\0"], ['', '/', ''], $relativePath);
@@ -308,7 +308,9 @@ class Router
             $downloadName = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename($fullPath));
             header('Content-Disposition: attachment; filename="' . $downloadName . '"');
         }
-        readfile($fullPath);
+        if (!$headOnly) {
+            readfile($fullPath);
+        }
         exit;
     }
 }

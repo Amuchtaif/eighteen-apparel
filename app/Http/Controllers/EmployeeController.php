@@ -291,7 +291,7 @@ class EmployeeController extends Controller
                 'email' => trim((string) $validated['email']),
                 'password' => password_hash((string) $validated['password'], PASSWORD_BCRYPT, ['cost' => 12]),
                 'role_id' => $primaryRoleId,
-                'is_active' => 1,
+                'is_active' => $validated['status'] === 'active' ? 1 : 0,
                 'is_full_access' => 0,
             ]);
 
@@ -471,6 +471,7 @@ class EmployeeController extends Controller
                     'name' => trim((string) $validated['name']),
                     'email' => trim((string) $validated['email']),
                     'role_id' => $primaryRoleId,
+                    'is_active' => $validated['status'] === 'active' ? 1 : 0,
                 ];
                 if ($request->filled('password')) {
                     $userData['password'] = password_hash((string) $validated['password'], PASSWORD_BCRYPT, ['cost' => 12]);
@@ -633,6 +634,85 @@ class EmployeeController extends Controller
                     'user_id' => (int) $targetUser->id,
                     'is_full_access' => $enabled,
                 ],
+            ]);
+        }
+
+        redirect_route('employees.index', [], ['success' => $msg]);
+    }
+
+    public function resetPassword(Request $request, int|string $id): void
+    {
+        $this->requirePermission($request, 'employees.edit');
+
+        $employee = Employee::findOrFail($id);
+        $targetUser = $employee->user();
+        $actor = Auth::user();
+
+        if (!$targetUser) {
+            $msg = 'Akun pengguna untuk karyawan ini tidak ditemukan.';
+            if ($request->expectsJson()) {
+                Response::json(['success' => false, 'message' => $msg], 422);
+            }
+            Response::back(['error' => $msg]);
+        }
+
+        if (RbacService::isSuperAdmin($targetUser) && !RbacService::isSuperAdmin($actor)) {
+            $this->denyForbidden($request, 'Hanya Super Admin yang berwenang mereset password akun Super Admin.');
+        }
+
+        $validated = $request->validate([
+            'new_password' => 'required|string|min:8|max:128',
+            'new_password_confirmation' => 'required|string|min:8|max:128',
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        if ((string) $validated['new_password'] !== (string) $validated['new_password_confirmation']) {
+            $msg = 'Konfirmasi password baru tidak cocok.';
+            if ($request->expectsJson()) {
+                Response::json([
+                    'success' => false,
+                    'message' => $msg,
+                    'errors' => ['new_password_confirmation' => [$msg]],
+                ], 422);
+            }
+            Response::back(['error' => $msg], true);
+        }
+
+        $reason = isset($validated['reason']) && trim((string) $validated['reason']) !== ''
+            ? trim((string) $validated['reason'])
+            : 'Reset password oleh admin melalui manajemen karyawan';
+
+        Database::transaction(function () use ($targetUser, $employee, $actor, $validated, $reason) {
+            Database::query(
+                'UPDATE users SET password = ?, remember_token = NULL, updated_at = ? WHERE id = ?',
+                [
+                    password_hash((string) $validated['new_password'], PASSWORD_BCRYPT, ['cost' => 12]),
+                    date('Y-m-d H:i:s'),
+                    $targetUser->id,
+                ]
+            );
+
+            AuditLogService::record(
+                'employee.password_reset',
+                'user',
+                $targetUser->id,
+                null,
+                [
+                    'employee_id' => (int) $employee->id,
+                    'employee_code' => (string) $employee->employee_code,
+                    'user_name' => (string) $targetUser->name,
+                    'user_email' => (string) $targetUser->email,
+                ],
+                $reason,
+                (int) $actor->id
+            );
+        });
+
+        $msg = "Password untuk {$targetUser->name} berhasil direset.";
+        if ($request->expectsJson()) {
+            Response::json([
+                'success' => true,
+                'message' => $msg,
             ]);
         }
 

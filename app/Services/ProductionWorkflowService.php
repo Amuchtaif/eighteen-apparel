@@ -125,6 +125,7 @@ class ProductionWorkflowService
         return match ($action) {
             'initialized'        => 'Inisialisasi Workflow',
             'assigned'           => 'Penugasan Pegawai',
+            'handed_over'        => 'Oper Tugas',
             'started'            => 'Mulai Pengerjaan',
             'submitted'          => 'Submit Hasil',
             'approved'           => 'Disetujui Verifier',
@@ -276,19 +277,43 @@ class ProductionWorkflowService
             throw new Exception('Anda tidak memiliki izin untuk menugaskan pegawai produksi.');
         }
 
-        $assignee = Database::fetch(
-            'SELECT id, name, is_active FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1',
-            [$assigneeUserId]
-        );
-        if (!$assignee || !(bool) $assignee['is_active']) {
+        $assignee = User::find($assigneeUserId);
+        if (!$assignee || !$assignee->is_active) {
             throw new Exception('Pegawai yang dipilih tidak ditemukan atau tidak aktif.');
         }
 
-        return Database::transaction(function () use ($orderStageId, $assigneeUserId, $assignee, $actor, $expectedVersion) {
+        $notifData = null;
+
+        $updatedStage = Database::transaction(function () use ($orderStageId, $assigneeUserId, $assignee, $actor, $expectedVersion, &$notifData) {
             [$order, $stage] = $this->lockOrderAndStage($orderStageId, $expectedVersion);
 
             if (in_array((string) $stage['status'], ['disetujui', 'dibatalkan'], true)) {
                 throw new Exception('Penugasan tidak dapat diubah pada tahap yang sudah disetujui atau dibatalkan.');
+            }
+
+            if (
+                (string) $stage['status'] === 'diproses'
+                && !empty($stage['assigned_to'])
+                && (int) $stage['assigned_to'] !== $assigneeUserId
+            ) {
+                $currentOwnerRow = Database::fetch(
+                    'SELECT name FROM users WHERE id = ? LIMIT 1',
+                    [(int) $stage['assigned_to']]
+                );
+                $currentOwnerName = trim((string) ($currentOwnerRow['name'] ?? '')) ?: 'pegawai lain';
+                throw new Exception(
+                    "Tahap {$stage['stage_name']} sedang dikerjakan oleh {$currentOwnerName}. Tugas tidak dapat diambil alih atau dipindahkan selama masih dikerjakan, kecuali {$currentOwnerName} mengoper tugas ke pegawai lain."
+                );
+            }
+
+            $stageCode = (string) $stage['stage_code'];
+            if (!$this->canUserSubmitStage($assignee, $stageCode, false)) {
+                $roleLabel = $this->getStageDefaultRoleName($stageCode);
+                throw new Exception(
+                    "Pegawai {$assignee->name} tidak sesuai dengan peran tahap {$stage['stage_name']}"
+                    . ($roleLabel !== '' ? " (khusus role {$roleLabel})" : '')
+                    . '.'
+                );
             }
 
             $now = date('Y-m-d H:i:s');
@@ -305,7 +330,7 @@ class ProductionWorkflowService
                 [$assigneeUserId, $now, $orderStageId]
             );
 
-            $note = "Tahap {$stage['stage_name']} ditugaskan kepada {$assignee['name']}.";
+            $note = "Tahap {$stage['stage_name']} ditugaskan kepada {$assignee->name}.";
             $this->recordHistory(
                 (int) $stage['order_id'],
                 $orderStageId,
@@ -325,9 +350,9 @@ class ProductionWorkflowService
                 [
                     'order_id'      => (int) $stage['order_id'],
                     'kode_order'    => (string) $order['kode_order'],
-                    'stage_code'    => (string) $stage['stage_code'],
+                    'stage_code'    => $stageCode,
                     'assigned_to'   => $assigneeUserId,
-                    'assignee_name' => (string) $assignee['name'],
+                    'assignee_name' => (string) $assignee->name,
                     'status'        => (string) $stage['status'],
                     'version'       => (int) $stage['version'] + 1,
                 ],
@@ -335,8 +360,203 @@ class ProductionWorkflowService
                 (int) $actor->id
             );
 
+            $notifData = [
+                'order_id'         => (int) $stage['order_id'],
+                'kode_order'       => (string) $order['kode_order'],
+                'nama_team'        => trim((string) ($order['nama_team'] ?? '')),
+                'stage_name'       => (string) $stage['stage_name'],
+                'prev_assigned_to' => $before['assigned_to'],
+            ];
+
             return OrderProductionStage::findOrFail($orderStageId);
         });
+
+        if ($notifData !== null) {
+            $this->dispatchNotification(function () use ($notifData, $assigneeUserId, $assignee, $actor): void {
+                $orderId = (int) $notifData['order_id'];
+                $orderCode = $notifData['kode_order'];
+                $teamLabel = $notifData['nama_team'] !== '' ? " ({$notifData['nama_team']})" : '';
+                $stageName = $notifData['stage_name'];
+                $link = "/orders/{$orderId}#production";
+
+                NotificationService::notify(
+                    $assigneeUserId,
+                    "Penugasan Tahap {$stageName}",
+                    "Anda ditugaskan oleh {$actor->name} untuk mengerjakan tahap {$stageName} pada pesanan {$orderCode}{$teamLabel}.",
+                    'assignment',
+                    $link
+                );
+
+                if ($notifData['prev_assigned_to'] !== null && (int) $notifData['prev_assigned_to'] !== $assigneeUserId) {
+                    NotificationService::notify(
+                        (int) $notifData['prev_assigned_to'],
+                        "Penugasan Dialihkan: {$stageName}",
+                        "Tugas tahap {$stageName} pada pesanan {$orderCode}{$teamLabel} telah dialihkan kepada {$assignee->name} oleh {$actor->name}.",
+                        'assignment',
+                        $link
+                    );
+                }
+            });
+        }
+
+        return $updatedStage;
+    }
+
+    /**
+     * Hand over ("Oper Tugas") an owned production stage to another eligible employee of the same stage role.
+     */
+    public function handoverStage(
+        int $orderStageId,
+        int $targetUserId,
+        User $actor,
+        ?string $reason = null,
+        ?int $expectedVersion = null
+    ): OrderProductionStage {
+        $notifData = null;
+
+        $updatedStage = Database::transaction(function () use ($orderStageId, $targetUserId, $actor, $reason, $expectedVersion, &$notifData) {
+            [$order, $stage] = $this->lockOrderAndStage($orderStageId, $expectedVersion);
+
+            $currentOwnerId = !empty($stage['assigned_to'])
+                ? (int) $stage['assigned_to']
+                : (!empty($stage['executed_by']) ? (int) $stage['executed_by'] : 0);
+
+            if ($currentOwnerId <= 0 || $currentOwnerId !== (int) $actor->id) {
+                throw new Exception(
+                    "Anda tidak memiliki izin mengoper tahap {$stage['stage_name']}. Hanya pegawai yang sedang memegang/mengerjakan tugas ini yang dapat mengoper tugas ke pegawai lain."
+                );
+            }
+
+            $currentStatus = (string) $stage['status'];
+            if (!in_array($currentStatus, ['menunggu', 'diproses', 'revisi'], true)) {
+                throw new Exception(
+                    "Tahap {$stage['stage_name']} tidak dapat dioper saat berstatus "
+                    . self::statusLabel($currentStatus) . '.'
+                );
+            }
+
+            if ($targetUserId === (int) $actor->id) {
+                throw new Exception('Anda tidak dapat mengoper tugas kepada diri sendiri. Pilih rekan kerja lain yang sesuai.');
+            }
+
+            $targetUser = User::find($targetUserId);
+            if (!$targetUser || !$targetUser->is_active) {
+                throw new Exception('Pegawai tujuan oper tugas tidak ditemukan atau tidak aktif.');
+            }
+
+            $stageCode = (string) $stage['stage_code'];
+            if (!$this->canUserSubmitStage($targetUser, $stageCode, false)) {
+                $roleLabel = $this->getStageDefaultRoleName($stageCode);
+                throw new Exception(
+                    "Pegawai {$targetUser->name} tidak sesuai dengan peran tahap {$stage['stage_name']}"
+                    . ($roleLabel !== '' ? " (khusus role {$roleLabel})" : '')
+                    . '.'
+                );
+            }
+
+            $now = date('Y-m-d H:i:s');
+            $cleanReason = $reason !== null ? trim($reason) : '';
+
+            $before = [
+                'assigned_to' => $stage['assigned_to'] !== null ? (int) $stage['assigned_to'] : null,
+                'executed_by' => $stage['executed_by'] !== null ? (int) $stage['executed_by'] : null,
+                'status'      => $currentStatus,
+                'version'     => (int) $stage['version'],
+            ];
+
+            Database::query(
+                "UPDATE order_production_stages
+                 SET assigned_to = ?,
+                     executed_by = CASE WHEN status = 'diproses' THEN ? ELSE executed_by END,
+                     version = version + 1,
+                     updated_at = ?
+                 WHERE id = ?",
+                [$targetUserId, $targetUserId, $now, $orderStageId]
+            );
+
+            $newExecutedBy = $currentStatus === 'diproses'
+                ? $targetUserId
+                : ($stage['executed_by'] !== null ? (int) $stage['executed_by'] : null);
+
+            $note = "Tugas tahap {$stage['stage_name']} dioper dari {$actor->name} kepada {$targetUser->name}."
+                . ($cleanReason !== '' ? " Catatan: {$cleanReason}" : '');
+
+            $this->recordHistory(
+                (int) $stage['order_id'],
+                $orderStageId,
+                (int) $stage['stage_id'],
+                (int) $actor->id,
+                'handed_over',
+                $currentStatus,
+                $currentStatus,
+                $note
+            );
+
+            AuditLogService::record(
+                'production.handed_over',
+                'order_production_stage',
+                $orderStageId,
+                $before,
+                [
+                    'order_id'         => (int) $stage['order_id'],
+                    'kode_order'       => (string) $order['kode_order'],
+                    'stage_code'       => $stageCode,
+                    'from_user_id'     => (int) $actor->id,
+                    'from_user_name'   => (string) $actor->name,
+                    'assigned_to'      => $targetUserId,
+                    'target_user_name' => (string) $targetUser->name,
+                    'executed_by'      => $newExecutedBy,
+                    'status'           => $currentStatus,
+                    'reason'           => $cleanReason !== '' ? $cleanReason : null,
+                    'version'          => (int) $stage['version'] + 1,
+                ],
+                $note,
+                (int) $actor->id
+            );
+
+            $notifData = [
+                'order_id'         => (int) $stage['order_id'],
+                'kode_order'       => (string) $order['kode_order'],
+                'nama_team'        => trim((string) ($order['nama_team'] ?? '')),
+                'stage_name'       => (string) $stage['stage_name'],
+                'target_user_name' => (string) $targetUser->name,
+                'clean_reason'     => $cleanReason,
+            ];
+
+            return OrderProductionStage::findOrFail($orderStageId);
+        });
+
+        if ($notifData !== null) {
+            $this->dispatchNotification(function () use ($notifData, $actor, $targetUserId): void {
+                $orderId = (int) $notifData['order_id'];
+                $orderCode = $notifData['kode_order'];
+                $teamLabel = $notifData['nama_team'] !== '' ? " ({$notifData['nama_team']})" : '';
+                $stageName = $notifData['stage_name'];
+                $targetName = $notifData['target_user_name'];
+                $cleanReason = $notifData['clean_reason'];
+                $reasonSuffix = $cleanReason !== '' ? " Catatan: {$cleanReason}" : '';
+                $link = "/orders/{$orderId}#production";
+
+                NotificationService::notify(
+                    $targetUserId,
+                    "Oper Tugas: Tahap {$stageName}",
+                    "{$actor->name} mengoper tugas tahap {$stageName} pada pesanan {$orderCode}{$teamLabel} kepada Anda.{$reasonSuffix}",
+                    'assignment',
+                    $link
+                );
+
+                NotificationService::notifyUsersWithPermission(
+                    'production.assign',
+                    "Oper Tugas: Tahap {$stageName}",
+                    "{$actor->name} mengoper tugas tahap {$stageName} pada pesanan {$orderCode}{$teamLabel} kepada {$targetName}.{$reasonSuffix}",
+                    'assignment',
+                    $link,
+                    [(int) $actor->id, $targetUserId]
+                );
+            });
+        }
+
+        return $updatedStage;
     }
 
     /**
@@ -348,13 +568,23 @@ class ProductionWorkflowService
         ?string $notes = null,
         ?int $expectedVersion = null
     ): OrderProductionStage {
-        return Database::transaction(function () use ($orderStageId, $actor, $notes, $expectedVersion) {
+        $notifData = null;
+
+        $updatedStage = Database::transaction(function () use ($orderStageId, $actor, $notes, $expectedVersion, &$notifData) {
             [$order, $stage] = $this->lockOrderAndStage($orderStageId, $expectedVersion);
 
             $stageCode = (string) $stage['stage_code'];
             if (!$this->canUserSubmitStage($actor, $stageCode, true)) {
                 $prefix = self::stagePermissionPrefix($stageCode);
                 throw new Exception("Anda tidak memiliki izin ({$prefix}.submit) untuk memulai tahap {$stage['stage_name']}.");
+            }
+
+            if (!empty($stage['assigned_to']) && (int) $stage['assigned_to'] !== (int) $actor->id) {
+                $ownerRow = Database::fetch('SELECT name FROM users WHERE id = ? LIMIT 1', [(int) $stage['assigned_to']]);
+                $ownerName = trim((string) ($ownerRow['name'] ?? '')) ?: 'pegawai lain';
+                throw new Exception(
+                    "Tahap {$stage['stage_name']} sedang dikerjakan/ditugaskan kepada {$ownerName}. Pegawai lain tidak memiliki izin mengambil atau mengirimkan tahap ini kecuali tugas dioper oleh {$ownerName}."
+                );
             }
 
             $this->assertPreviousStageApproved((int) $stage['order_id'], (int) $stage['sequence']);
@@ -369,12 +599,14 @@ class ProductionWorkflowService
 
             $now = date('Y-m-d H:i:s');
             $cleanNotes = $notes !== null ? trim($notes) : '';
-            $assignedTo = !empty($stage['assigned_to']) ? (int) $stage['assigned_to'] : (int) $actor->id;
+            $wasUnassigned = empty($stage['assigned_to']);
+            $prevAssignedTo = !empty($stage['assigned_to']) ? (int) $stage['assigned_to'] : null;
+            $assignedTo = $prevAssignedTo ?? (int) $actor->id;
             $newWorkNotes = $cleanNotes !== '' ? $cleanNotes : $stage['work_notes'];
 
             $before = [
                 'status'      => $fromStatus,
-                'assigned_to' => $stage['assigned_to'] !== null ? (int) $stage['assigned_to'] : null,
+                'assigned_to' => $prevAssignedTo,
                 'executed_by' => $stage['executed_by'] !== null ? (int) $stage['executed_by'] : null,
                 'version'     => (int) $stage['version'],
             ];
@@ -422,8 +654,49 @@ class ProductionWorkflowService
                 (int) $actor->id
             );
 
+            $notifData = [
+                'order_id'         => (int) $stage['order_id'],
+                'kode_order'       => (string) $order['kode_order'],
+                'nama_team'        => trim((string) ($order['nama_team'] ?? '')),
+                'stage_name'       => (string) $stage['stage_name'],
+                'was_unassigned'   => $wasUnassigned,
+                'prev_assigned_to' => $prevAssignedTo,
+            ];
+
             return OrderProductionStage::findOrFail($orderStageId);
         });
+
+        if ($notifData !== null) {
+            $this->dispatchNotification(function () use ($notifData, $actor): void {
+                $orderId = (int) $notifData['order_id'];
+                $orderCode = $notifData['kode_order'];
+                $teamLabel = $notifData['nama_team'] !== '' ? " ({$notifData['nama_team']})" : '';
+                $stageName = $notifData['stage_name'];
+                $link = "/orders/{$orderId}#production";
+                $actionWord = $notifData['was_unassigned'] ? 'mengambil & mulai mengerjakan' : 'mulai mengerjakan';
+
+                NotificationService::notifyUsersWithPermission(
+                    'production.assign',
+                    "Tahap Diambil: {$stageName}",
+                    "{$actor->name} {$actionWord} tahap {$stageName} pada pesanan {$orderCode}{$teamLabel}.",
+                    'claim',
+                    $link,
+                    [(int) $actor->id]
+                );
+
+                if ($notifData['prev_assigned_to'] !== null && (int) $notifData['prev_assigned_to'] !== (int) $actor->id) {
+                    NotificationService::notify(
+                        (int) $notifData['prev_assigned_to'],
+                        "Tahap Dimulai: {$stageName}",
+                        "{$actor->name} memulai pengerjaan tahap {$stageName} pada pesanan {$orderCode}{$teamLabel}.",
+                        'claim',
+                        $link
+                    );
+                }
+            });
+        }
+
+        return $updatedStage;
     }
 
     /**
@@ -435,13 +708,23 @@ class ProductionWorkflowService
         array $payload = [],
         ?int $expectedVersion = null
     ): OrderProductionStage {
-        return Database::transaction(function () use ($orderStageId, $actor, $payload, $expectedVersion) {
+        $notifData = null;
+
+        $updatedStage = Database::transaction(function () use ($orderStageId, $actor, $payload, $expectedVersion, &$notifData) {
             [$order, $stage] = $this->lockOrderAndStage($orderStageId, $expectedVersion);
 
             $stageCode = (string) $stage['stage_code'];
             if (!$this->canUserSubmitStage($actor, $stageCode, false)) {
                 $prefix = self::stagePermissionPrefix($stageCode);
                 throw new Exception("Anda tidak memiliki izin ({$prefix}.submit) untuk mengirimkan hasil tahap {$stage['stage_name']}.");
+            }
+
+            if (!empty($stage['assigned_to']) && (int) $stage['assigned_to'] !== (int) $actor->id) {
+                $ownerRow = Database::fetch('SELECT name FROM users WHERE id = ? LIMIT 1', [(int) $stage['assigned_to']]);
+                $ownerName = trim((string) ($ownerRow['name'] ?? '')) ?: 'pegawai lain';
+                throw new Exception(
+                    "Tahap {$stage['stage_name']} sedang dikerjakan/ditugaskan kepada {$ownerName}. Pegawai lain tidak memiliki izin mengambil atau mengirimkan tahap ini kecuali tugas dioper oleh {$ownerName}."
+                );
             }
 
             $this->assertPreviousStageApproved((int) $stage['order_id'], (int) $stage['sequence']);
@@ -559,8 +842,38 @@ class ProductionWorkflowService
                 (int) $actor->id
             );
 
+            $notifData = [
+                'order_id'   => (int) $stage['order_id'],
+                'kode_order' => (string) $order['kode_order'],
+                'nama_team'  => trim((string) ($order['nama_team'] ?? '')),
+                'stage_name' => (string) $stage['stage_name'],
+                'stage_code' => $stageCode,
+            ];
+
             return OrderProductionStage::findOrFail($orderStageId);
         });
+
+        if ($notifData !== null) {
+            $this->dispatchNotification(function () use ($notifData, $actor): void {
+                $orderId = (int) $notifData['order_id'];
+                $orderCode = $notifData['kode_order'];
+                $teamLabel = $notifData['nama_team'] !== '' ? " ({$notifData['nama_team']})" : '';
+                $stageName = $notifData['stage_name'];
+                $prefix = self::stagePermissionPrefix($notifData['stage_code']);
+                $link = "/orders/{$orderId}#production";
+
+                NotificationService::notifyUsersWithPermission(
+                    "{$prefix}.verify",
+                    "Menunggu Verifikasi: {$stageName}",
+                    "{$actor->name} mengirimkan hasil tahap {$stageName} untuk pesanan {$orderCode}{$teamLabel}. Silakan lakukan verifikasi.",
+                    'submitted',
+                    $link,
+                    [(int) $actor->id]
+                );
+            });
+        }
+
+        return $updatedStage;
     }
 
     /**
@@ -583,7 +896,9 @@ class ProductionWorkflowService
             throw new Exception('Catatan revisi wajib diisi saat mengembalikan tahap untuk revisi.');
         }
 
-        return Database::transaction(function () use ($orderStageId, $actor, $decision, $cleanNotes, $expectedVersion) {
+        $notifData = null;
+
+        $updatedStage = Database::transaction(function () use ($orderStageId, $actor, $decision, $cleanNotes, $expectedVersion, &$notifData) {
             [$order, $stage] = $this->lockOrderAndStage($orderStageId, $expectedVersion);
 
             $stageCode = (string) $stage['stage_code'];
@@ -614,6 +929,8 @@ class ProductionWorkflowService
                 'revision_notes' => $stage['revision_notes'],
                 'version'        => (int) $stage['version'],
             ];
+
+            $nextStage = null;
 
             if ($decision === 'approve') {
                 Database::query(
@@ -726,8 +1043,89 @@ class ProductionWorkflowService
                 );
             }
 
+            $notifData = [
+                'order_id'    => (int) $stage['order_id'],
+                'kode_order'  => (string) $order['kode_order'],
+                'nama_team'   => trim((string) ($order['nama_team'] ?? '')),
+                'stage_name'  => (string) $stage['stage_name'],
+                'executed_by' => $stage['executed_by'] !== null ? (int) $stage['executed_by'] : null,
+                'assigned_to' => $stage['assigned_to'] !== null ? (int) $stage['assigned_to'] : null,
+                'next_stage'  => $nextStage ?: null,
+            ];
+
             return OrderProductionStage::findOrFail($orderStageId);
         });
+
+        if ($notifData !== null) {
+            $this->dispatchNotification(function () use ($notifData, $actor, $decision, $cleanNotes): void {
+                $orderId = (int) $notifData['order_id'];
+                $orderCode = $notifData['kode_order'];
+                $teamLabel = $notifData['nama_team'] !== '' ? " ({$notifData['nama_team']})" : '';
+                $stageName = $notifData['stage_name'];
+                $link = "/orders/{$orderId}#production";
+
+                $recipientIds = array_values(array_diff(
+                    array_unique(array_filter([
+                        (int) ($notifData['executed_by'] ?? 0),
+                        (int) ($notifData['assigned_to'] ?? 0),
+                    ])),
+                    [(int) $actor->id]
+                ));
+
+                if ($decision === 'approve') {
+                    if (!empty($recipientIds)) {
+                        NotificationService::notifyMany(
+                            $recipientIds,
+                            "Tahap Disetujui: {$stageName}",
+                            "Tahap {$stageName} pada pesanan {$orderCode}{$teamLabel} telah disetujui oleh {$actor->name}.",
+                            'approved',
+                            $link
+                        );
+                    }
+
+                    if (!empty($notifData['next_stage'])) {
+                        $nextStage = $notifData['next_stage'];
+                        $nextPrefix = self::stagePermissionPrefix((string) $nextStage['stage_code']);
+                        $nextStageName = (string) $nextStage['stage_name'];
+                        $nextTitle = "Tahap Siap Diambil: {$nextStageName}";
+                        $nextMessage = "Tahap {$stageName} pada pesanan {$orderCode}{$teamLabel} telah disetujui. Tahap {$nextStageName} kini terbuka dan siap diambil.";
+
+                        $sent = NotificationService::notifyUsersWithPermission(
+                            "{$nextPrefix}.submit",
+                            $nextTitle,
+                            $nextMessage,
+                            'stage_ready',
+                            $link,
+                            [(int) $actor->id],
+                            true
+                        );
+                        if ($sent === 0) {
+                            NotificationService::notifyUsersWithPermission(
+                                "{$nextPrefix}.submit",
+                                $nextTitle,
+                                $nextMessage,
+                                'stage_ready',
+                                $link,
+                                [(int) $actor->id],
+                                false
+                            );
+                        }
+                    }
+                } else {
+                    if (!empty($recipientIds)) {
+                        NotificationService::notifyMany(
+                            $recipientIds,
+                            "Perlu Revisi: {$stageName}",
+                            "Tahap {$stageName} pada pesanan {$orderCode}{$teamLabel} dikembalikan untuk revisi oleh {$actor->name}. Catatan: {$cleanNotes}",
+                            'revision',
+                            $link
+                        );
+                    }
+                }
+            });
+        }
+
+        return $updatedStage;
     }
 
     /**
@@ -868,7 +1266,9 @@ class ProductionWorkflowService
             throw new Exception('Jenis pemenuhan harus dipilih: Kirim atau Pickup.');
         }
 
-        return Database::transaction(function () use ($orderId, $actor, $payload, $proofFile, $type) {
+        $notifData = null;
+
+        $delivery = Database::transaction(function () use ($orderId, $actor, $payload, $proofFile, $type, &$notifData) {
             $forUpdate = $this->forUpdateSql();
             $order = Database::fetch(
                 "SELECT * FROM orders WHERE id = ? AND deleted_at IS NULL{$forUpdate}",
@@ -1129,8 +1529,37 @@ class ProductionWorkflowService
             if (!$delivery) {
                 throw new Exception('Gagal memuat ulang catatan pengiriman/pickup.');
             }
+
+            $notifData = [
+                'order_id'             => $orderId,
+                'kode_order'           => (string) $order['kode_order'],
+                'is_handover_recorded' => $isHandoverRecorded,
+                'summary'              => $summary,
+            ];
+
             return $delivery;
         });
+
+        if ($notifData !== null) {
+            $this->dispatchNotification(function () use ($notifData, $actor): void {
+                $orderId = (int) $notifData['order_id'];
+                $orderCode = $notifData['kode_order'];
+                $isHandoverRecorded = (bool) $notifData['is_handover_recorded'];
+                $summary = $notifData['summary'];
+                $link = "/orders/{$orderId}#production";
+
+                NotificationService::notifyUsersWithPermission(
+                    'production.assign',
+                    $isHandoverRecorded ? "Pesanan Selesai: {$orderCode}" : "Pembaruan Pengiriman: {$orderCode}",
+                    "{$actor->name} mencatat: {$summary}",
+                    'delivery',
+                    $link,
+                    [(int) $actor->id]
+                );
+            });
+        }
+
+        return $delivery;
     }
 
     public function hasRecordedHandover(int $orderId): bool
@@ -1190,6 +1619,121 @@ class ProductionWorkflowService
         );
     }
 
+    /**
+     * Get active employees authorized to execute a specific production stage,
+     * sorted with primary-role specialists first, then other authorized users alphabetically.
+     */
+    public function getAssignableUsersForStage(string $stageCode): array
+    {
+        $stageMeta = Database::fetch(
+            'SELECT default_role_name FROM production_stages WHERE code = ? LIMIT 1',
+            [$stageCode]
+        );
+        $defaultRoleName = trim((string) ($stageMeta['default_role_name'] ?? ''));
+
+        $userRows = Database::fetchAll(
+            'SELECT u.*, r.name AS role_name
+             FROM users u
+             LEFT JOIN roles r ON r.id = u.role_id
+             WHERE u.deleted_at IS NULL AND u.is_active = 1
+             ORDER BY u.name ASC'
+        );
+
+        $hydratedUsers = [];
+        foreach ($userRows as $idx => $row) {
+            $hydratedUsers[$idx] = User::hydrate($row);
+        }
+
+        return $this->filterAndSortAssignableUsers($userRows, $hydratedUsers, $stageCode, $defaultRoleName);
+    }
+
+    /**
+     * Get stage-filtered assignable users keyed by stage_code for all active master stages
+     * using a single users query.
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    public function getAssignableUsersByStage(): array
+    {
+        $masterStages = $this->getActiveMasterStages();
+        if (empty($masterStages)) {
+            return [];
+        }
+
+        $userRows = Database::fetchAll(
+            'SELECT u.*, r.name AS role_name
+             FROM users u
+             LEFT JOIN roles r ON r.id = u.role_id
+             WHERE u.deleted_at IS NULL AND u.is_active = 1
+             ORDER BY u.name ASC'
+        );
+
+        $hydratedUsers = [];
+        foreach ($userRows as $idx => $row) {
+            $hydratedUsers[$idx] = User::hydrate($row);
+        }
+
+        $byStage = [];
+        foreach ($masterStages as $ms) {
+            $code = (string) $ms['code'];
+            $defaultRoleName = trim((string) ($ms['default_role_name'] ?? ''));
+            $byStage[$code] = $this->filterAndSortAssignableUsers($userRows, $hydratedUsers, $code, $defaultRoleName);
+        }
+
+        return $byStage;
+    }
+
+    /**
+     * Summarize an employee's role-based workflow stage capabilities.
+     *
+     * @return array<string, mixed>
+     */
+    public function getUserStageCapabilities(User $actor): array
+    {
+        $masterStages = $this->getActiveMasterStages();
+        $isCoordinator = $actor->isSuperAdmin()
+            || $actor->isFullAccess()
+            || $actor->can('production.assign')
+            || $actor->can('production.override');
+
+        $submitStages = [];
+        $verifyStages = [];
+        $submitStageNames = [];
+        $verifyStageNames = [];
+
+        foreach ($masterStages as $ms) {
+            $code = (string) $ms['code'];
+            $name = (string) $ms['name'];
+
+            if ($this->canUserSubmitStage($actor, $code, false)) {
+                $submitStages[] = $code;
+                $submitStageNames[$code] = $name;
+            }
+            if ($this->canUserVerifyStage($actor, $code)) {
+                $verifyStages[] = $code;
+                $verifyStageNames[$code] = $name;
+            }
+        }
+
+        $relevantStages = array_values(array_unique(array_merge($submitStages, $verifyStages)));
+
+        $roleLabel = $actor->role()?->name;
+        if (!$roleLabel) {
+            $roleNames = RbacService::getUserRoleNames($actor);
+            $roleLabel = $roleNames[0] ?? 'Pegawai';
+        }
+
+        return [
+            'is_coordinator'     => $isCoordinator,
+            'submit_stages'      => $submitStages,
+            'verify_stages'      => $verifyStages,
+            'relevant_stages'    => $relevantStages,
+            'submit_stage_names' => $submitStageNames,
+            'verify_stage_names' => $verifyStageNames,
+            'role_label'         => (string) $roleLabel,
+        ];
+    }
+
     public function getUsersMap(array $userIds): array
     {
         $ids = array_values(array_unique(array_filter(array_map('intval', $userIds))));
@@ -1214,7 +1758,7 @@ class ProductionWorkflowService
     /**
      * Build monitoring dashboard summary stats and paginated orders with 9-stage progress.
      */
-    public function getMonitoringData(array $filters = [], int $perPage = 15): array
+    public function getMonitoringData(array $filters = [], int $perPage = 15, ?User $viewer = null): array
     {
         // Backfill any newly created orders that do not have workflow rows yet
         $missing = Database::fetchAll(
@@ -1224,6 +1768,63 @@ class ProductionWorkflowService
         );
         foreach ($missing as $m) {
             $this->ensureStagesInitialized((int) $m['id']);
+        }
+
+        $capabilities = $viewer ? $this->getUserStageCapabilities($viewer) : null;
+        $viewerCanSelfApprove = $viewer ? $viewer->can('production.self_approve') : false;
+
+        // Subquery deriving each order's current active stage sequence:
+        // lowest sequence stage not in ('disetujui', 'dibatalkan'); fallback to max sequence (9) when all approved.
+        $currentStageJoin = "
+            LEFT JOIN (
+                SELECT ops1.order_id,
+                       COALESCE(
+                           MIN(CASE WHEN ops1.status NOT IN ('disetujui', 'dibatalkan') THEN ops1.sequence END),
+                           MAX(ops1.sequence)
+                       ) AS current_seq
+                FROM order_production_stages ops1
+                GROUP BY ops1.order_id
+            ) cur_seq ON cur_seq.order_id = o.id
+            LEFT JOIN order_production_stages cur_stage
+                ON cur_stage.order_id = o.id AND cur_stage.sequence = cur_seq.current_seq
+        ";
+
+        // Role-scoped task condition for specialist viewer ("Tugas Role Saya")
+        $myRoleClause = null;
+        $myRoleParams = [];
+        if ($viewer && $capabilities && !empty($capabilities['relevant_stages'])) {
+            $orParts = [];
+            $submitStages = $capabilities['submit_stages'];
+            $verifyStages = $capabilities['verify_stages'];
+
+            if (!empty($submitStages)) {
+                $phSubmit = implode(',', array_fill(0, count($submitStages), '?'));
+                $orParts[] = "(cur_stage.stage_code IN ({$phSubmit}) AND cur_stage.status IN ('menunggu', 'diproses', 'revisi') AND (cur_stage.assigned_to IS NULL OR cur_stage.assigned_to = ?))";
+                foreach ($submitStages as $sc) {
+                    $myRoleParams[] = $sc;
+                }
+                $myRoleParams[] = (int) $viewer->id;
+            }
+
+            if (!empty($verifyStages)) {
+                $phVerify = implode(',', array_fill(0, count($verifyStages), '?'));
+                if ($viewerCanSelfApprove) {
+                    $orParts[] = "EXISTS (SELECT 1 FROM order_production_stages ops_vr WHERE ops_vr.order_id = o.id AND ops_vr.stage_code IN ({$phVerify}) AND ops_vr.status = 'menunggu_verifikasi')";
+                    foreach ($verifyStages as $vc) {
+                        $myRoleParams[] = $vc;
+                    }
+                } else {
+                    $orParts[] = "EXISTS (SELECT 1 FROM order_production_stages ops_vr WHERE ops_vr.order_id = o.id AND ops_vr.stage_code IN ({$phVerify}) AND ops_vr.status = 'menunggu_verifikasi' AND (ops_vr.executed_by IS NULL OR ops_vr.executed_by != ?))";
+                    foreach ($verifyStages as $vc) {
+                        $myRoleParams[] = $vc;
+                    }
+                    $myRoleParams[] = (int) $viewer->id;
+                }
+            }
+
+            if (!empty($orParts)) {
+                $myRoleClause = "COALESCE(o.status_produksi, '') != 'Selesai' AND (" . implode(' OR ', $orParts) . ')';
+            }
         }
 
         // Summary KPI counts across all non-deleted orders
@@ -1259,26 +1860,24 @@ class ProductionWorkflowService
             'selesai' => (int) Database::fetchColumn(
                 "SELECT COUNT(*) FROM orders WHERE deleted_at IS NULL AND status_produksi = 'Selesai'"
             ),
+            'my_role_tasks' => $myRoleClause !== null
+                ? (int) Database::fetchColumn(
+                    "SELECT COUNT(*) FROM orders o {$currentStageJoin} WHERE o.deleted_at IS NULL AND {$myRoleClause}",
+                    $myRoleParams
+                )
+                : 0,
         ];
-
-        // Subquery deriving each order's current active stage sequence:
-        // lowest sequence stage not in ('disetujui', 'dibatalkan'); fallback to max sequence (9) when all approved.
-        $currentStageJoin = "
-            LEFT JOIN (
-                SELECT ops1.order_id,
-                       COALESCE(
-                           MIN(CASE WHEN ops1.status NOT IN ('disetujui', 'dibatalkan') THEN ops1.sequence END),
-                           MAX(ops1.sequence)
-                       ) AS current_seq
-                FROM order_production_stages ops1
-                GROUP BY ops1.order_id
-            ) cur_seq ON cur_seq.order_id = o.id
-            LEFT JOIN order_production_stages cur_stage
-                ON cur_stage.order_id = o.id AND cur_stage.sequence = cur_seq.current_seq
-        ";
 
         $where = ['o.deleted_at IS NULL'];
         $params = [];
+
+        $scope = trim((string) ($filters['scope'] ?? 'all'));
+        if ($scope === 'my_role' && $myRoleClause !== null) {
+            $where[] = $myRoleClause;
+            foreach ($myRoleParams as $mp) {
+                $params[] = $mp;
+            }
+        }
 
         $status = trim((string) ($filters['status'] ?? ''));
         if ($status === 'aktif') {
@@ -1369,7 +1968,8 @@ class ProductionWorkflowService
                     cur_stage.id AS cur_stage_id, cur_stage.stage_code AS cur_stage_code,
                     cur_stage.stage_name AS cur_stage_name, cur_stage.sequence AS cur_stage_seq,
                     cur_stage.status AS cur_stage_status, cur_stage.assigned_to AS cur_stage_assigned_to,
-                    cur_stage.executed_by AS cur_stage_executed_by, cur_stage.pattern_process AS cur_stage_pattern_process
+                    cur_stage.executed_by AS cur_stage_executed_by, cur_stage.pattern_process AS cur_stage_pattern_process,
+                    cur_stage.version AS cur_stage_version
              {$fromSql}
              WHERE {$whereSql}
              {$orderSql}
@@ -1425,6 +2025,7 @@ class ProductionWorkflowService
         }
 
         $usersMap = $this->getUsersMap($userIds);
+        $viewerCanDelivery = $viewer ? ($viewer->can('delivery.submit') || $viewer->can('delivery.verify')) : false;
 
         $items = [];
         foreach ($orderRows as $row) {
@@ -1436,7 +2037,9 @@ class ProductionWorkflowService
             $hasRevision = false;
             $hasWaitingVerify = false;
             $polaProcess = null;
+            $stageBySeq = [];
             foreach ($stages as $st) {
+                $stageBySeq[(int) $st->sequence] = $st;
                 if ($st->status === 'disetujui') $approvedCount++;
                 if ($st->status === 'revisi') $hasRevision = true;
                 if ($st->status === 'menunggu_verifikasi') $hasWaitingVerify = true;
@@ -1445,13 +2048,75 @@ class ProductionWorkflowService
                 }
             }
 
-            $assignedUserId = !empty($row['cur_stage_assigned_to'])
-                ? (int) $row['cur_stage_assigned_to']
-                : (!empty($row['cur_stage_executed_by']) ? (int) $row['cur_stage_executed_by'] : null);
+            $curStageAssignedTo = !empty($row['cur_stage_assigned_to']) ? (int) $row['cur_stage_assigned_to'] : null;
+            $curStageVersion = (int) ($row['cur_stage_version'] ?? 1);
+            $curStageCode = (string) ($row['cur_stage_code'] ?? '');
+            $curStageSeq = (int) ($row['cur_stage_seq'] ?? 1);
+            $curStageStatus = (string) ($row['cur_stage_status'] ?? 'menunggu');
 
-            $isOverdue = ($orderModel->status_produksi !== 'Selesai')
+            $assignedUserId = $curStageAssignedTo
+                ?? (!empty($row['cur_stage_executed_by']) ? (int) $row['cur_stage_executed_by'] : null);
+
+            $isCompleted = ($orderModel->status_produksi === 'Selesai');
+            $isOverdue = !$isCompleted
                 && $orderModel->deadline !== null
                 && $orderModel->deadline->toDateString() < $today;
+
+            // Compute per-viewer quick-action flags
+            $viewerCanStartCurrent = false;
+            $viewerCanWorkCurrent = false;
+            $viewerIsRelevant = false;
+            $viewerIsOwner = false;
+            $viewerLockedByOther = false;
+
+            if ($viewer && $capabilities) {
+                $isCoordinator = (bool) $capabilities['is_coordinator'];
+                $prevApproved = ($curStageSeq <= 1)
+                    || (isset($stageBySeq[$curStageSeq - 1]) && $stageBySeq[$curStageSeq - 1]->status === 'disetujui');
+
+                $canSubmitCur = $curStageCode !== '' && in_array($curStageCode, $capabilities['submit_stages'], true);
+                $canVerifyCur = $curStageCode !== '' && in_array($curStageCode, $capabilities['verify_stages'], true);
+
+                $viewerIsOwner = $curStageAssignedTo !== null && $curStageAssignedTo === (int) $viewer->id;
+                $viewerLockedByOther = !$isCompleted
+                    && $curStageAssignedTo !== null
+                    && $curStageAssignedTo !== (int) $viewer->id
+                    && $canSubmitCur
+                    && in_array($curStageStatus, ['menunggu', 'diproses', 'revisi'], true);
+
+                $ownerMatchesOrOpen = $curStageAssignedTo === null || $viewerIsOwner;
+
+                $viewerCanStartCurrent = !$isCompleted
+                    && !empty($row['cur_stage_id'])
+                    && $prevApproved
+                    && in_array($curStageStatus, ['menunggu', 'revisi'], true)
+                    && $canSubmitCur
+                    && $ownerMatchesOrOpen;
+
+                $viewerCanWorkCurrent = !$isCompleted && (
+                    $canSubmitCur
+                    || $canVerifyCur
+                    || (in_array($curStageCode, ['finishing_qc', 'pengiriman_pickup'], true) && $viewerCanDelivery)
+                );
+
+                $hasVerifyTaskForViewer = false;
+                if (!empty($capabilities['verify_stages'])) {
+                    foreach ($stages as $st) {
+                        if (
+                            $st->status === 'menunggu_verifikasi'
+                            && in_array((string) $st->stage_code, $capabilities['verify_stages'], true)
+                            && ($st->executed_by === null || (int) $st->executed_by !== (int) $viewer->id || $viewerCanSelfApprove)
+                        ) {
+                            $hasVerifyTaskForViewer = true;
+                            break;
+                        }
+                    }
+                }
+
+                $viewerIsRelevant = $isCoordinator
+                    || ($curStageCode !== '' && in_array($curStageCode, $capabilities['relevant_stages'], true))
+                    || $hasVerifyTaskForViewer;
+            }
 
             $items[] = [
                 'order'            => $orderModel,
@@ -1462,20 +2127,29 @@ class ProductionWorkflowService
                 'total_stages'     => max(1, count($stages)),
                 'current_stage'    => [
                     'id'              => $row['cur_stage_id'] ? (int) $row['cur_stage_id'] : null,
-                    'code'            => $row['cur_stage_code'] ?? '',
+                    'code'            => $curStageCode,
                     'name'            => $row['cur_stage_name'] ?? ($orderModel->status_produksi ?: '-'),
-                    'sequence'        => (int) ($row['cur_stage_seq'] ?? 1),
-                    'status'          => $row['cur_stage_status'] ?? 'menunggu',
+                    'sequence'        => $curStageSeq,
+                    'status'          => $curStageStatus,
+                    'version'         => $curStageVersion,
+                    'assigned_to'     => $curStageAssignedTo,
                     'assignee_name'   => $assignedUserId && isset($usersMap[$assignedUserId]) ? $usersMap[$assignedUserId]['name'] : null,
                     'assignee_role'   => $assignedUserId && isset($usersMap[$assignedUserId]) ? $usersMap[$assignedUserId]['role_name'] : null,
                     'pattern_process' => $polaProcess,
                 ],
-                'has_revision'       => $hasRevision,
-                'has_waiting_verify' => $hasWaitingVerify,
-                'is_overdue'         => $isOverdue,
-                'delivery'           => $deliveryByOrder[$oid] ?? null,
-                'latest_history'     => $latestHistoryByOrder[$oid] ?? null,
-                'latest_actor_name'  => isset($latestHistoryByOrder[$oid]['actor_user_id'])
+                'cur_stage_version'        => $curStageVersion,
+                'cur_stage_assigned_to'    => $curStageAssignedTo,
+                'viewer_is_owner'          => $viewerIsOwner,
+                'viewer_locked_by_other'   => $viewerLockedByOther,
+                'viewer_can_start_current' => $viewerCanStartCurrent,
+                'viewer_can_work_current'  => $viewerCanWorkCurrent,
+                'viewer_is_relevant'       => $viewerIsRelevant,
+                'has_revision'             => $hasRevision,
+                'has_waiting_verify'       => $hasWaitingVerify,
+                'is_overdue'               => $isOverdue,
+                'delivery'                 => $deliveryByOrder[$oid] ?? null,
+                'latest_history'           => $latestHistoryByOrder[$oid] ?? null,
+                'latest_actor_name'        => isset($latestHistoryByOrder[$oid]['actor_user_id'])
                     ? ($usersMap[(int) $latestHistoryByOrder[$oid]['actor_user_id']]['name'] ?? 'Sistem')
                     : null,
             ];
@@ -1493,6 +2167,15 @@ class ProductionWorkflowService
     // -------------------------------------------------------------------------
     // Internal Helpers
     // -------------------------------------------------------------------------
+
+    private function getStageDefaultRoleName(string $stageCode): string
+    {
+        $stageMeta = Database::fetch(
+            'SELECT default_role_name FROM production_stages WHERE code = ? LIMIT 1',
+            [$stageCode]
+        );
+        return trim((string) ($stageMeta['default_role_name'] ?? ''));
+    }
 
     private function forUpdateSql(): string
     {
@@ -1565,7 +2248,7 @@ class ProductionWorkflowService
         }
     }
 
-    private function canUserSubmitStage(User $actor, string $stageCode, bool $allowOverride): bool
+    public function canUserSubmitStage(User $actor, string $stageCode, bool $allowOverride = false): bool
     {
         $prefix = self::stagePermissionPrefix($stageCode);
         if ($actor->can("{$prefix}.submit")) {
@@ -1580,7 +2263,7 @@ class ProductionWorkflowService
         return false;
     }
 
-    private function canUserVerifyStage(User $actor, string $stageCode): bool
+    public function canUserVerifyStage(User $actor, string $stageCode): bool
     {
         $prefix = self::stagePermissionPrefix($stageCode);
         if ($actor->can("{$prefix}.verify")) {
@@ -1590,6 +2273,57 @@ class ProductionWorkflowService
             return true;
         }
         return false;
+    }
+
+    /**
+     * Filter and sort pre-fetched active users for a stage's role eligibility.
+     *
+     * @param array<int, array<string, mixed>> $userRows
+     * @param array<int, User>                 $hydratedUsers
+     * @return array<int, array<string, mixed>>
+     */
+    private function filterAndSortAssignableUsers(
+        array $userRows,
+        array $hydratedUsers,
+        string $stageCode,
+        string $defaultRoleName
+    ): array {
+        $eligible = [];
+        foreach ($userRows as $idx => $row) {
+            $user = $hydratedUsers[$idx];
+            if (!$this->canUserSubmitStage($user, $stageCode, false)) {
+                continue;
+            }
+            $roleName = (string) ($row['role_name'] ?? '');
+            $isPrimaryRole = $defaultRoleName !== '' && strcasecmp($roleName, $defaultRoleName) === 0;
+            $eligible[] = [
+                'id'              => (int) $row['id'],
+                'name'            => (string) $row['name'],
+                'email'           => (string) ($row['email'] ?? ''),
+                'role_name'       => $roleName,
+                'is_primary_role' => $isPrimaryRole,
+            ];
+        }
+
+        usort($eligible, static function (array $a, array $b): int {
+            if ($a['is_primary_role'] !== $b['is_primary_role']) {
+                return $a['is_primary_role'] ? -1 : 1;
+            }
+            return strcasecmp($a['name'], $b['name']);
+        });
+
+        return $eligible;
+    }
+
+    private function dispatchNotification(callable $fn): void
+    {
+        try {
+            if (class_exists(NotificationService::class)) {
+                $fn();
+            }
+        } catch (\Throwable) {
+            // Keep workflow transactions atomic and resilient against notification failures
+        }
     }
 
     private function syncOrderProductionStatus(int $orderId, int $actorId, string $now): string

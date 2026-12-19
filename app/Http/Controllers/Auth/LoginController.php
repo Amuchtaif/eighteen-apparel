@@ -27,18 +27,18 @@ class LoginController extends Controller
             'password' => 'required|string',
         ]);
 
-        $email = (string) $request->input('email');
+        $email = trim((string) $request->input('email'));
         $password = (string) $request->input('password');
         $user = User::firstWhere('email', $email);
 
         if (!$user || !$user->is_active) {
-            Session::flash('_errors', ['email' => ['Your account is inactive or not found.']]);
+            Session::flash('_errors', ['email' => ['Akun tidak ditemukan atau sedang nonaktif. Silakan hubungi admin.']]);
             Response::back([], true);
         }
 
         $isCustomer = $user->role && $user->role->name === 'Customer';
         if ($isCustomer) {
-            Session::flash('_errors', ['email' => ['This page is for admin and staff login only.']]);
+            Session::flash('_errors', ['email' => ['Halaman ini khusus untuk login staf dan admin.']]);
             Response::back([], true);
         }
 
@@ -47,7 +47,7 @@ class LoginController extends Controller
             $this->redirectUser($user);
         }
 
-        Session::flash('_errors', ['email' => ['The provided credentials do not match our records.']]);
+        Session::flash('_errors', ['email' => ['Email atau kata sandi yang Anda masukkan salah.']]);
         Response::back([], true);
     }
 

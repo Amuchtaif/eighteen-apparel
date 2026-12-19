@@ -1,4 +1,4 @@
-﻿<?php \Core\View::extend('layouts.admin'); ?>
+<?php \Core\View::extend('layouts.admin'); ?>
 
 <?php \Core\View::section('title', 'Pembayaran - Eighteen ERP'); ?>
 
@@ -215,9 +215,18 @@
                                        class="w-full px-4 py-2.5 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#005BB5] transition-all">
                             </div>
                             <div class="sm:col-span-2">
-                                <label class="block text-sm font-semibold text-[#111827] mb-1.5">Bukti Pembayaran</label>
-                                <input type="file" x-ref="proofInput" accept="image/*" @change="formData.proof_file = $event.target.files[0]"
-                                       class="w-full px-4 py-2 bg-white border border-gray-500 rounded-lg text-sm text-[#111827] file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#005BB5] hover:file:bg-blue-100">
+                                <?php \Core\View::includePartial('partials.premium-upload', [
+                                    'id'         => 'payment_proof_file',
+                                    'name'       => 'proof_file',
+                                    'label'      => 'Bukti Pembayaran (Opsional)',
+                                    'hint'       => 'Format JPG, PNG, WEBP, PDF · Maksimal 5 MB',
+                                    'accept'     => '.jpg,.jpeg,.png,.webp,.pdf',
+                                    'required'   => false,
+                                    'maxMb'      => 5,
+                                    'compact'    => true,
+                                    'resetEvent' => 'payment-proof-reset',
+                                    'extraAttrs' => '@file-changed="formData.proof_file = $event.detail.file"',
+                                ]); ?>
                                 <div x-show="errors.proof_file" class="text-xs text-red-600 mt-1 font-medium" x-text="errors.proof_file"></div>
                             </div>
                             <div class="sm:col-span-2">
@@ -274,7 +283,7 @@ function paymentManager() {
 
         async openCreate(preselectInvoiceId = '') {
             this.formData = { invoice_id: preselectInvoiceId || '', payment_date: new Date().toISOString().split('T')[0], amount: '', payment_method: '', reference_number: '', proof_file: null, notes: '' };
-            if (this.$refs.proofInput) this.$refs.proofInput.value = '';
+            window.dispatchEvent(new CustomEvent('payment-proof-reset'));
             this.errors = {};
             this.loading = true;
             this.modalOpen = true;

@@ -96,7 +96,7 @@ class RoleController extends Controller
             $where,
             $params,
             'ORDER BY name ASC',
-            15
+            30
         );
 
         $roleIds = array_map(fn($r) => (int) $r->id, $roles->items());

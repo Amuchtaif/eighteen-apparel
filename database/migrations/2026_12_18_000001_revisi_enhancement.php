@@ -68,6 +68,13 @@ function runMigrationUp(): void
         $pdo->exec("ALTER TABLE `production_stages` ADD COLUMN `is_active` TINYINT(1) NOT NULL DEFAULT 1 AFTER `requires_verification`");
     }
 
+    if (!columnExists($pdo, 'notifications', 'type')) {
+        $pdo->exec("ALTER TABLE `notifications` ADD COLUMN `type` VARCHAR(50) NOT NULL DEFAULT 'workflow' AFTER `message`");
+    }
+    if (!columnExists($pdo, 'notifications', 'link')) {
+        $pdo->exec("ALTER TABLE `notifications` ADD COLUMN `link` VARCHAR(255) NULL AFTER `type`");
+    }
+
     // 2. Modul B: Master Product Packages & Options (DB-managed pricing)
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `product_packages` (

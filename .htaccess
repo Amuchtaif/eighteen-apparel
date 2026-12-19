@@ -9,8 +9,13 @@
     RewriteRule (^|/)\. - [F,L]
 
     # Block direct access to internal application directories and archive/db files
-    RewriteRule ^(app|config|core|database|routes|storage|views)(/|$) - [F,L]
+    RewriteRule ^(app|config|core|database|routes|views)(/|$) - [F,L]
+    RewriteRule ^storage/?$ - [F,L]
+    RewriteRule ^storage/(app|framework|logs)(/|$) - [F,L]
     RewriteRule \.(zip|sql|sqlite|log|bak|env)$ - [F,L,NC]
+
+    # Route public uploaded files (/storage/*) through front controller (Router::serveStorageFile)
+    RewriteRule ^storage/(.+)$ index.php [L]
 
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .

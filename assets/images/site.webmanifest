@@ -1,1 +1,55 @@
-{"name":"","short_name":"","icons":[{"src":"/android-chrome-192x192.png","sizes":"192x192","type":"image/png"},{"src":"/android-chrome-512x512.png","sizes":"512x512","type":"image/png"}],"theme_color":"#ffffff","background_color":"#ffffff","display":"standalone"}
+{
+  "id": "../../",
+  "name": "Eighteen Apparel — ERP & Monitoring",
+  "short_name": "Eighteen",
+  "description": "Portal absensi GPS karyawan dan monitoring workflow produksi 9 tahap Eighteen Custom Apparel.",
+  "lang": "id",
+  "start_url": "../../employee/dashboard",
+  "scope": "../../",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#005BB5",
+  "background_color": "#FAFAFA",
+  "icons": [
+    {
+      "src": "android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Monitoring Produksi",
+      "short_name": "Monitoring",
+      "description": "Pantau & kerjakan antrean tahap produksi 9 tahap",
+      "url": "../../production/monitoring",
+      "icons": [
+        {
+          "src": "android-chrome-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Absensi GPS",
+      "short_name": "Absensi",
+      "description": "Check-in & check-out kehadiran berbasis GPS",
+      "url": "../../employee/dashboard",
+      "icons": [
+        {
+          "src": "android-chrome-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

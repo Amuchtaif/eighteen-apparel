@@ -32,31 +32,57 @@ class ProductionWorkflowController extends Controller
             Response::abort(403, 'Anda tidak memiliki izin melihat monitoring produksi.');
         }
 
+        $capabilities = $this->workflowService->getUserStageCapabilities($actor);
+
+        $rawScope = $request->query('scope', null);
+        $status = trim((string) $request->query('status', ''));
+        $stageCode = trim((string) $request->query('stage_code', ''));
+        $assigneeId = trim((string) $request->query('assignee_id', ''));
+        $dateFrom = trim((string) $request->query('date_from', ''));
+        $dateTo = trim((string) $request->query('date_to', ''));
+        $search = trim((string) $request->query('search', ''));
+
+        if (
+            $rawScope === null
+            && !$capabilities['is_coordinator']
+            && !empty($capabilities['relevant_stages'])
+            && $stageCode === ''
+            && $status === ''
+            && $search === ''
+        ) {
+            $scope = 'my_role';
+        } else {
+            $candidateScope = trim((string) ($rawScope ?? 'all'));
+            $scope = in_array($candidateScope, ['my_role', 'all'], true) ? $candidateScope : 'all';
+        }
+
         $filters = [
-            'status'      => trim((string) $request->query('status', '')),
-            'stage_code'  => trim((string) $request->query('stage_code', '')),
-            'assignee_id' => trim((string) $request->query('assignee_id', '')),
-            'date_from'   => trim((string) $request->query('date_from', '')),
-            'date_to'     => trim((string) $request->query('date_to', '')),
-            'search'      => trim((string) $request->query('search', '')),
+            'scope'       => $scope,
+            'status'      => $status,
+            'stage_code'  => $stageCode,
+            'assignee_id' => $assigneeId,
+            'date_from'   => $dateFrom,
+            'date_to'     => $dateTo,
+            'search'      => $search,
         ];
 
-        $data = $this->workflowService->getMonitoringData($filters, 15);
+        $data = $this->workflowService->getMonitoringData($filters, 15, $actor);
         $masterStages = $this->workflowService->getActiveMasterStages();
         $assignableUsers = $this->workflowService->getAssignableUsers();
 
         if ($request->expectsJson()) {
             Response::json([
-                'success' => true,
-                'summary' => $data['summary'],
-                'filters' => $filters,
-                'meta'    => [
+                'success'      => true,
+                'summary'      => $data['summary'],
+                'filters'      => $filters,
+                'capabilities' => $capabilities,
+                'meta'         => [
                     'current_page' => $data['paginator']->currentPage(),
                     'last_page'    => $data['paginator']->lastPage(),
                     'per_page'     => $data['paginator']->perPage(),
                     'total'        => $data['paginator']->total(),
                 ],
-                'data'    => $data['items'],
+                'data'         => $data['items'],
             ]);
         }
 
@@ -65,6 +91,7 @@ class ProductionWorkflowController extends Controller
             'paginator'       => $data['paginator'],
             'items'           => $data['items'],
             'filters'         => $filters,
+            'capabilities'    => $capabilities,
             'masterStages'    => $masterStages,
             'assignableUsers' => $assignableUsers,
         ]);
@@ -78,10 +105,11 @@ class ProductionWorkflowController extends Controller
         $actor = $this->requireAuthenticatedUser($request);
         $stageId = (int) $orderStageId;
         $orderId = $this->resolveOrderIdFromStage($stageId);
+        $redirectTo = $this->extractSafeRedirect($request);
 
         $assigneeRaw = $request->input('assigned_to', $request->input('assignee_user_id'));
         if ($assigneeRaw === null || $assigneeRaw === '' || filter_var($assigneeRaw, FILTER_VALIDATE_INT) === false) {
-            $this->respondError($request, 'Pegawai yang ditugaskan wajib dipilih.', $orderId, 422);
+            $this->respondError($request, 'Pegawai yang ditugaskan wajib dipilih.', $orderId, 422, $redirectTo);
         }
 
         $expectedVersion = $this->extractExpectedVersion($request);
@@ -91,9 +119,53 @@ class ProductionWorkflowController extends Controller
             $assigneeName = $stage->assignedUser()?->name ?? 'pegawai terpilih';
             $message = "Penugasan tahap {$stage->stage_name} berhasil diperbarui ke {$assigneeName}.";
 
-            $this->respondSuccess($request, $message, $stage, (int) $stage->order_id);
+            $this->respondSuccess($request, $message, $stage, (int) $stage->order_id, $redirectTo);
         } catch (Exception $e) {
-            $this->respondError($request, $e->getMessage(), $orderId, $this->inferErrorStatus($e->getMessage()));
+            $this->respondError($request, $e->getMessage(), $orderId, $this->inferErrorStatus($e->getMessage()), $redirectTo);
+        }
+    }
+
+    /**
+     * Oper tugas tahap produksi ke rekan kerja lain yang sesuai peran tahapnya.
+     */
+    public function handover(Request $request, int|string $orderStageId): void
+    {
+        $actor = $this->requireAuthenticatedUser($request);
+        $stageId = (int) $orderStageId;
+        $orderId = $this->resolveOrderIdFromStage($stageId);
+        $redirectTo = $this->extractSafeRedirect($request);
+
+        $targetRaw = $request->input('target_user_id', $request->input('assigned_to'));
+        $targetUserId = (!is_bool($targetRaw) && is_scalar($targetRaw))
+            ? filter_var($targetRaw, FILTER_VALIDATE_INT)
+            : false;
+        if ($targetUserId === false || (int) $targetUserId <= 0) {
+            $this->respondError($request, 'Pegawai tujuan oper tugas wajib dipilih.', $orderId, 422, $redirectTo);
+        }
+
+        $request->validate([
+            'reason'           => 'nullable|string|max:1000',
+            'expected_version' => 'nullable|integer|min:1',
+            'redirect_to'      => 'nullable|string|max:500',
+        ]);
+
+        $reason = $request->input('reason');
+        $expectedVersion = $this->extractExpectedVersion($request);
+
+        try {
+            $stage = $this->workflowService->handoverStage(
+                $stageId,
+                (int) $targetUserId,
+                $actor,
+                is_string($reason) ? $reason : null,
+                $expectedVersion
+            );
+            $targetName = $stage->assignedUser()?->name ?? 'pegawai terpilih';
+            $message = "Tugas tahap {$stage->stage_name} berhasil dioper ke {$targetName}.";
+
+            $this->respondSuccess($request, $message, $stage, (int) $stage->order_id, $redirectTo);
+        } catch (Exception $e) {
+            $this->respondError($request, $e->getMessage(), $orderId, $this->inferErrorStatus($e->getMessage()), $redirectTo);
         }
     }
 
@@ -105,10 +177,12 @@ class ProductionWorkflowController extends Controller
         $actor = $this->requireAuthenticatedUser($request);
         $stageId = (int) $orderStageId;
         $orderId = $this->resolveOrderIdFromStage($stageId);
+        $redirectTo = $this->extractSafeRedirect($request);
 
         $request->validate([
             'notes'            => 'nullable|string|max:2000',
             'expected_version' => 'nullable|integer|min:1',
+            'redirect_to'      => 'nullable|string|max:500',
         ]);
 
         $notes = $request->input('notes');
@@ -118,9 +192,9 @@ class ProductionWorkflowController extends Controller
             $stage = $this->workflowService->startStage($stageId, $actor, is_string($notes) ? $notes : null, $expectedVersion);
             $message = "Pengerjaan tahap {$stage->stage_name} dimulai.";
 
-            $this->respondSuccess($request, $message, $stage, (int) $stage->order_id);
+            $this->respondSuccess($request, $message, $stage, (int) $stage->order_id, $redirectTo);
         } catch (Exception $e) {
-            $this->respondError($request, $e->getMessage(), $orderId, $this->inferErrorStatus($e->getMessage()));
+            $this->respondError($request, $e->getMessage(), $orderId, $this->inferErrorStatus($e->getMessage()), $redirectTo);
         }
     }
 
@@ -327,10 +401,39 @@ class ProductionWorkflowController extends Controller
         return $stage ? (int) $stage->order_id : null;
     }
 
+    private function extractSafeRedirect(Request $request): ?string
+    {
+        $raw = $request->input('redirect_to');
+        if (!is_string($raw)) {
+            return null;
+        }
+        $trimmed = trim($raw);
+        if (
+            $trimmed === ''
+            || !str_starts_with($trimmed, '/')
+            || str_starts_with($trimmed, '//')
+            || preg_match('/[\r\n]/', $trimmed)
+        ) {
+            return null;
+        }
+        $prefix = base_url_prefix();
+        if ($prefix !== '' && ($trimmed === $prefix || str_starts_with($trimmed, $prefix . '/'))) {
+            return $trimmed;
+        }
+        return url($trimmed);
+    }
+
     private function inferErrorStatus(string $message): int
     {
         if (str_contains($message, 'telah diubah oleh pengguna lain')) {
             return 409;
+        }
+        if (
+            str_contains($message, 'tidak sesuai dengan peran')
+            || str_contains($message, 'diri sendiri')
+            || str_contains($message, 'sedang dikerjakan oleh')
+        ) {
+            return 422;
         }
         if (
             str_contains($message, 'tidak memiliki izin')
@@ -355,7 +458,7 @@ class ProductionWorkflowController extends Controller
         }
     }
 
-    private function respondSuccess(Request $request, string $message, mixed $data, ?int $orderId): never
+    private function respondSuccess(Request $request, string $message, mixed $data, ?int $orderId, ?string $redirectTo = null): never
     {
         if ($request->expectsJson()) {
             Response::json([
@@ -365,13 +468,16 @@ class ProductionWorkflowController extends Controller
             ]);
         }
 
+        if ($redirectTo !== null) {
+            Response::redirect($redirectTo, ['success' => $message]);
+        }
         if ($orderId) {
             Response::redirect(route('orders.show', $orderId) . '#production', ['success' => $message]);
         }
         Response::back(['success' => $message]);
     }
 
-    private function respondError(Request $request, string $message, ?int $orderId, int $status = 422): never
+    private function respondError(Request $request, string $message, ?int $orderId, int $status = 422, ?string $redirectTo = null): never
     {
         if ($request->expectsJson()) {
             Response::json([
@@ -380,6 +486,9 @@ class ProductionWorkflowController extends Controller
             ], $status);
         }
 
+        if ($redirectTo !== null) {
+            Response::redirect($redirectTo, ['error' => $message]);
+        }
         if ($orderId) {
             Response::redirect(route('orders.show', $orderId) . '#production', ['error' => $message]);
         }

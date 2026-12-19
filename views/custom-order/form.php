@@ -634,10 +634,16 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <?php foreach ($uploadSlots as $slot): ?>
-                            <div class="relative flex flex-col justify-between p-4 rounded-xl border border-dashed transition-colors"
-                                 :class="files.<?= e($slot['key']) ?>.length > 0
-                                     ? 'border-[#005BB5] bg-blue-50/40 border-solid'
-                                     : 'border-gray-400 bg-[#FAFAFA] hover:border-[#005BB5] hover:bg-blue-50/20'">
+                            <div class="relative flex flex-col justify-between p-4 rounded-xl border-2 border-dashed transition-all"
+                                 @dragover.prevent="draggingSlot = '<?= e($slot['key']) ?>'"
+                                 @dragenter.prevent="draggingSlot = '<?= e($slot['key']) ?>'"
+                                 @dragleave.prevent="if (draggingSlot === '<?= e($slot['key']) ?>') draggingSlot = ''"
+                                 @drop.prevent="onFileDrop('<?= e($slot['key']) ?>', '<?= e($slot['id']) ?>', $event)"
+                                 :class="draggingSlot === '<?= e($slot['key']) ?>'
+                                     ? 'border-[#005BB5] bg-blue-50/70 ring-2 ring-[#005BB5]/15 border-solid'
+                                     : (files.<?= e($slot['key']) ?>.length > 0
+                                         ? 'border-[#005BB5]/60 bg-blue-50/30 border-solid'
+                                         : 'border-gray-300 bg-[#FAFAFA] hover:border-[#005BB5] hover:bg-blue-50/20')">
                                 <input id="<?= e($slot['id']) ?>" type="file" name="<?= e($slot['id']) ?>[]" multiple
                                        accept=".jpg,.jpeg,.png,.pdf,.ai,.cdr"
                                        @change="onFileChange('<?= e($slot['key']) ?>', $event)"
@@ -663,13 +669,13 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
                                                 @click="clearFiles('<?= e($slot['key']) ?>', '<?= e($slot['id']) ?>')"
                                                 aria-label="Hapus berkas <?= e($slot['label']) ?>"
                                                 title="Hapus berkas"
-                                                class="h-6 w-6 rounded-md bg-white border border-gray-300 text-[#4B5563] hover:text-red-700 hover:border-red-300 flex items-center justify-center transition-colors">
+                                                class="h-6 w-6 rounded-md bg-white border border-gray-300 text-[#4B5563] hover:text-red-700 hover:border-red-300 flex items-center justify-center transition-colors cursor-pointer">
                                             <i class="fa-solid fa-xmark text-[11px]" aria-hidden="true"></i>
                                         </button>
                                     </div>
                                 </div>
 
-                                <!-- 48x48 Thumbnail Preview Strip -->
+                                <!-- Premium 52x52 Thumbnail & Document Preview Strip -->
                                 <div x-show="files.<?= e($slot['key']) ?>.length > 0" x-cloak
                                      class="mt-3 pt-2.5 border-t border-gray-200/80 flex flex-wrap items-center gap-2">
                                     <template x-for="(file, fIdx) in files.<?= e($slot['key']) ?>" :key="fIdx">
@@ -677,9 +683,9 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
                                             <template x-if="file.isImage && file.url">
                                                 <button type="button"
                                                         @click="openPreview('<?= e($slot['key']) ?>', fIdx)"
-                                                        :title="'Perbesar: ' + file.name"
+                                                        :title="'Pratinjau: ' + file.name + ' (' + file.sizeText + ')'"
                                                         :aria-label="'Lihat pratinjau gambar ' + file.name"
-                                                        class="group/thumb relative h-12 w-12 rounded-lg border border-gray-300 hover:border-[#005BB5] bg-white overflow-hidden block focus-visible:ring-2 focus-visible:ring-[#005BB5]">
+                                                        class="group/thumb relative h-13 w-13 h-[52px] w-[52px] rounded-lg border border-gray-300 hover:border-[#005BB5] bg-white overflow-hidden block cursor-pointer focus-visible:ring-2 focus-visible:ring-[#005BB5]">
                                                     <img :src="file.url" :alt="file.name" class="h-full w-full object-cover transition-transform duration-200 group-hover/thumb:scale-105">
                                                     <span class="absolute inset-0 bg-[#111827]/0 group-hover/thumb:bg-[#111827]/45 flex items-center justify-center transition-colors" aria-hidden="true">
                                                         <i class="fa-solid fa-magnifying-glass-plus text-white text-xs opacity-0 group-hover/thumb:opacity-100 transition-opacity"></i>
@@ -687,16 +693,23 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
                                                 </button>
                                             </template>
                                             <template x-if="!file.isImage">
-                                                <div class="relative h-12 w-12 rounded-lg border border-gray-300 bg-white overflow-hidden flex flex-col items-center justify-center px-1 text-center"
-                                                     :title="file.name">
-                                                    <i class="fa-regular fa-file-lines text-xs text-[#005BB5]" aria-hidden="true"></i>
-                                                    <span class="font-mono text-[9px] font-bold text-[#111827] mt-0.5 leading-none" x-text="file.ext"></span>
-                                                </div>
+                                                <button type="button"
+                                                        @click="openPreview('<?= e($slot['key']) ?>', fIdx)"
+                                                        :title="'Pratinjau dokumen: ' + file.name + ' (' + file.sizeText + ')'"
+                                                        :aria-label="'Lihat pratinjau dokumen ' + file.name"
+                                                        class="group/thumb relative h-[52px] w-[52px] rounded-lg border overflow-hidden flex flex-col items-center justify-center px-1 text-center cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-[#005BB5]"
+                                                        :class="file.isPdf ? 'border-red-200 bg-red-50/75 text-red-600 hover:border-red-400' : 'border-blue-200 bg-white text-[#005BB5] hover:border-[#005BB5]'">
+                                                    <i class="fa-solid text-sm" :class="file.isPdf ? 'fa-file-pdf' : 'fa-file-lines'" aria-hidden="true"></i>
+                                                    <span class="font-mono text-[9px] font-bold mt-0.5 leading-none" x-text="file.ext"></span>
+                                                    <span class="absolute inset-0 bg-[#111827]/0 group-hover/thumb:bg-[#111827]/45 flex items-center justify-center transition-colors" aria-hidden="true">
+                                                        <i class="fa-solid fa-eye text-white text-xs opacity-0 group-hover/thumb:opacity-100 transition-opacity"></i>
+                                                    </span>
+                                                </button>
                                             </template>
                                         </div>
                                     </template>
                                     <label for="<?= e($slot['id']) ?>"
-                                           class="h-12 px-2.5 rounded-lg border border-dashed border-gray-400 bg-white hover:border-[#005BB5] text-[11px] font-semibold text-[#005BB5] inline-flex items-center gap-1 cursor-pointer transition-colors">
+                                           class="h-[52px] px-3 rounded-lg border border-dashed border-gray-400 bg-white hover:border-[#005BB5] hover:bg-blue-50/40 text-[11px] font-semibold text-[#005BB5] inline-flex items-center gap-1.5 cursor-pointer transition-colors">
                                         <i class="fa-solid fa-arrow-rotate-right text-[10px]" aria-hidden="true"></i>
                                         <span>Ganti</span>
                                     </label>
@@ -705,8 +718,8 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
                                 <!-- Empty State Footer -->
                                 <label x-show="files.<?= e($slot['key']) ?>.length === 0" for="<?= e($slot['id']) ?>"
                                        class="mt-3 pt-2.5 border-t border-gray-200/80 flex items-center justify-between text-[11px] cursor-pointer">
-                                    <span class="text-[#4B5563] font-medium">Klik untuk memilih berkas</span>
-                                    <i class="fa-solid fa-arrow-up-from-bracket text-[#005BB5] shrink-0" aria-hidden="true"></i>
+                                    <span class="text-[#4B5563] font-medium">Klik atau seret berkas ke sini</span>
+                                    <i class="fa-solid fa-cloud-arrow-up text-[#005BB5] shrink-0" aria-hidden="true"></i>
                                 </label>
                             </div>
                         <?php endforeach; ?>
@@ -884,30 +897,69 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
 
                 <!-- Modal Header -->
                 <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-200 bg-white shrink-0">
-                    <div class="min-w-0">
-                        <h3 id="preview-modal-title" class="text-sm font-bold text-[#111827] truncate" x-text="previewModal.name">Pratinjau Gambar</h3>
-                        <p class="text-[11px] text-[#4B5563] mt-0.5">Pratinjau berkas referensi terpilih</p>
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="h-9 w-9 rounded-lg border flex items-center justify-center shrink-0"
+                             :class="previewModal.isPdf ? 'bg-red-50 border-red-200 text-red-600' : (previewModal.isImage ? 'bg-blue-50 border-blue-200 text-[#005BB5]' : 'bg-slate-100 border-slate-200 text-slate-600')"
+                             aria-hidden="true">
+                            <i class="fa-solid text-sm" :class="previewModal.isPdf ? 'fa-file-pdf' : (previewModal.isImage ? 'fa-image' : 'fa-file-lines')"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 id="preview-modal-title" class="text-sm font-bold text-[#111827] truncate" x-text="previewModal.name">Pratinjau Dokumen</h3>
+                            <p class="text-[11px] text-[#4B5563] mt-0.5 flex items-center gap-2">
+                                <span class="font-mono font-bold uppercase text-[10px]" x-text="previewModal.ext"></span>
+                                <span x-show="previewModal.sizeText" class="font-mono tabular-nums" x-text="previewModal.sizeText"></span>
+                                <span x-text="previewModal.isPdf ? '· Pratinjau PDF' : (previewModal.isImage ? '· Pratinjau Gambar' : '· Dokumen Siap Unggah')"></span>
+                            </p>
+                        </div>
                     </div>
-                    <button type="button" @click="closePreview()" aria-label="Tutup pratinjau gambar"
-                            class="h-9 w-9 rounded-lg text-[#4B5563] hover:text-[#111827] hover:bg-gray-100 flex items-center justify-center shrink-0 transition-colors">
-                        <i class="fa-solid fa-xmark text-base" aria-hidden="true"></i>
-                    </button>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <a x-show="previewModal.url" :href="previewModal.url" target="_blank" rel="noopener"
+                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-[#FAFAFA] text-xs font-semibold text-[#111827] transition-colors">
+                            <i class="fa-solid fa-arrow-up-right-from-square text-[10px]" aria-hidden="true"></i>
+                            <span class="hidden sm:inline">Tab Baru</span>
+                        </a>
+                        <button type="button" @click="closePreview()" aria-label="Tutup pratinjau dokumen"
+                                class="h-9 w-9 rounded-lg text-[#4B5563] hover:text-[#111827] hover:bg-gray-100 flex items-center justify-center shrink-0 transition-colors cursor-pointer">
+                            <i class="fa-solid fa-xmark text-base" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
 
-                <!-- Image Canvas -->
-                <div class="relative flex-1 bg-[#F3F4F6] flex items-center justify-center p-4 sm:p-6 overflow-auto overscroll-contain min-h-[260px]">
-                    <img :src="previewModal.url" :alt="previewModal.name"
-                         class="max-w-full max-h-[68vh] object-contain rounded-lg shadow-sm bg-white">
+                <!-- Document / Image Canvas -->
+                <div class="relative flex-1 bg-[#F3F4F6] flex items-center justify-center p-4 sm:p-6 overflow-auto overscroll-contain min-h-[280px]">
+                    <template x-if="previewModal.isImage && previewModal.url">
+                        <img :src="previewModal.url" :alt="previewModal.name"
+                             class="max-w-full max-h-[68vh] object-contain rounded-lg shadow-sm bg-white border border-gray-200">
+                    </template>
+                    <template x-if="previewModal.isPdf && previewModal.url">
+                        <iframe :src="previewModal.url" title="Pratinjau Dokumen PDF"
+                                class="w-full h-[68vh] rounded-lg border border-gray-200 bg-white shadow-sm"></iframe>
+                    </template>
+                    <template x-if="!previewModal.isImage && !previewModal.isPdf">
+                        <div class="bg-white border border-gray-200 rounded-xl p-8 max-w-md w-full text-center space-y-3 shadow-sm">
+                            <div class="h-14 w-14 mx-auto rounded-2xl bg-blue-50 border border-blue-200 text-[#005BB5] flex items-center justify-center">
+                                <i class="fa-regular fa-file-lines text-2xl" aria-hidden="true"></i>
+                            </div>
+                            <p class="text-sm font-bold text-[#111827] break-words" x-text="previewModal.name"></p>
+                            <p class="text-xs text-[#4B5563]">
+                                Format <strong class="font-mono uppercase" x-text="previewModal.ext"></strong>
+                                <span x-show="previewModal.sizeText"> &middot; <span class="font-mono tabular-nums" x-text="previewModal.sizeText"></span></span>
+                            </p>
+                            <p class="text-xs text-[#4B5563] leading-relaxed bg-[#FAFAFA] border border-gray-200 rounded-lg p-3">
+                                Berkas vektor/desain siap diunggah bersama pesanan Anda.
+                            </p>
+                        </div>
+                    </template>
 
-                    <!-- Prev / Next Controls (when multiple images in slot) -->
+                    <!-- Prev / Next Controls (when multiple files in slot) -->
                     <button type="button" x-show="previewImageCount > 1" @click="stepPreview(-1)"
-                            aria-label="Gambar sebelumnya"
-                            class="absolute left-3 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-white/90 hover:bg-white border border-gray-300 text-[#111827] shadow-md flex items-center justify-center transition-colors">
+                            aria-label="Berkas sebelumnya"
+                            class="absolute left-3 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-white/90 hover:bg-white border border-gray-300 text-[#111827] shadow-md flex items-center justify-center transition-colors cursor-pointer">
                         <i class="fa-solid fa-chevron-left text-xs" aria-hidden="true"></i>
                     </button>
                     <button type="button" x-show="previewImageCount > 1" @click="stepPreview(1)"
-                            aria-label="Gambar berikutnya"
-                            class="absolute right-3 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-white/90 hover:bg-white border border-gray-300 text-[#111827] shadow-md flex items-center justify-center transition-colors">
+                            aria-label="Berkas berikutnya"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-white/90 hover:bg-white border border-gray-300 text-[#111827] shadow-md flex items-center justify-center transition-colors cursor-pointer">
                         <i class="fa-solid fa-chevron-right text-xs" aria-hidden="true"></i>
                     </button>
                 </div>
@@ -1057,7 +1109,8 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
             submitting: false,
             clientError: '',
             files: { logo: [], design: [], color: [], supporting: [] },
-            previewModal: { open: false, url: '', name: '', slotKey: '', index: 0 },
+            draggingSlot: '',
+            previewModal: { open: false, url: '', name: '', ext: '', sizeText: '', isImage: false, isPdf: false, slotKey: '', index: 0 },
 
             getPackage(code) {
                 return this.catalog.packages.find(p => p.code === code) || null;
@@ -1241,13 +1294,30 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
             },
 
             get previewImageCount() {
-                return (this.files[this.previewModal.slotKey] || []).filter(f => f.isImage && f.url).length;
+                return (this.files[this.previewModal.slotKey] || []).length;
+            },
+
+            formatFileSize(bytes) {
+                const sz = Number(bytes) || 0;
+                if (sz < 1024) return sz + ' B';
+                if (sz < 1024 * 1024) return (sz / 1024).toFixed(1) + ' KB';
+                return (sz / (1024 * 1024)).toFixed(2) + ' MB';
             },
 
             openPreview(key, idx) {
                 const item = (this.files[key] || [])[idx];
-                if (!item || !item.isImage || !item.url) return;
-                this.previewModal = { open: true, url: item.url, name: item.name, slotKey: key, index: idx };
+                if (!item) return;
+                this.previewModal = {
+                    open: true,
+                    url: item.url || '',
+                    name: item.name,
+                    ext: item.ext,
+                    sizeText: item.sizeText || '',
+                    isImage: !!item.isImage,
+                    isPdf: !!item.isPdf,
+                    slotKey: key,
+                    index: idx
+                };
             },
 
             closePreview() {
@@ -1255,39 +1325,52 @@ $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AM
             },
 
             stepPreview(delta) {
-                const list = (this.files[this.previewModal.slotKey] || []).filter(f => f.isImage && f.url);
-                if (list.length <= 1) return;
                 const all = this.files[this.previewModal.slotKey] || [];
-                let next = this.previewModal.index;
-                for (let i = 0; i < all.length; i++) {
-                    next = (next + delta + all.length) % all.length;
-                    if (all[next] && all[next].isImage && all[next].url) {
-                        this.previewModal = {
-                            open: true,
-                            url: all[next].url,
-                            name: all[next].name,
-                            slotKey: this.previewModal.slotKey,
-                            index: next
-                        };
-                        return;
-                    }
-                }
+                if (all.length <= 1) return;
+                const next = (this.previewModal.index + delta + all.length) % all.length;
+                this.openPreview(this.previewModal.slotKey, next);
+            },
+
+            mapSelectedFiles(fileList) {
+                return Array.from(fileList || []).map(f => {
+                    const mime = (f.type || '').toLowerCase();
+                    const isImage = mime.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(f.name);
+                    const isPdf = mime === 'application/pdf' || /\.pdf$/i.test(f.name);
+                    const ext = (f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4);
+                    return {
+                        name: f.name,
+                        ext,
+                        sizeText: this.formatFileSize(f.size),
+                        isImage,
+                        isPdf,
+                        url: (isImage || isPdf) ? URL.createObjectURL(f) : null
+                    };
+                });
             },
 
             onFileChange(key, event) {
                 (this.files[key] || []).forEach(item => {
                     if (item.url) URL.revokeObjectURL(item.url);
                 });
-                this.files[key] = Array.from(event.target.files || []).map(f => {
-                    const isImage = (f.type || '').startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(f.name);
-                    const ext = (f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4);
-                    return {
-                        name: f.name,
-                        ext,
-                        isImage,
-                        url: isImage ? URL.createObjectURL(f) : null
-                    };
+                this.files[key] = this.mapSelectedFiles(event.target.files);
+            },
+
+            onFileDrop(key, inputId, event) {
+                this.draggingSlot = '';
+                const dropped = event.dataTransfer && event.dataTransfer.files ? event.dataTransfer.files : null;
+                if (!dropped || dropped.length === 0) return;
+                const el = document.getElementById(inputId);
+                if (el && typeof DataTransfer !== 'undefined') {
+                    try {
+                        const dt = new DataTransfer();
+                        Array.from(dropped).forEach(f => dt.items.add(f));
+                        el.files = dt.files;
+                    } catch (_) {}
+                }
+                (this.files[key] || []).forEach(item => {
+                    if (item.url) URL.revokeObjectURL(item.url);
                 });
+                this.files[key] = this.mapSelectedFiles(dropped);
             },
 
             clearFiles(key, inputId) {
