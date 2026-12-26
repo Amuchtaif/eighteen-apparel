@@ -31,6 +31,33 @@ class CustomOrderController extends Controller
 
     public function submitForm(Request $request): void
     {
+        // Silent honeypot check for automated spam bots
+        if (trim((string) $request->input('website', '')) !== '') {
+            redirect_route('custom-order.form', [], ['error' => 'Permintaan tidak dapat diproses.']);
+        }
+
+        // Lightweight IP-based rate limit: max 5 submissions per 10 minutes
+        $rateDir = BASE_PATH . '/storage/framework/cache/data';
+        if (!is_dir($rateDir)) {
+            @mkdir($rateDir, 0775, true);
+        }
+        $rateFile = $rateDir . '/custom_order_' . hash('sha256', $request->ip()) . '.json';
+        $nowTs = time();
+        $window = 600;
+        $maxHits = 5;
+        $rateData = ['hits' => 0, 'reset_at' => $nowTs + $window];
+        if (is_file($rateFile)) {
+            $parsed = @json_decode((string) @file_get_contents($rateFile), true);
+            if (is_array($parsed) && $nowTs < (int) ($parsed['reset_at'] ?? 0)) {
+                $rateData = $parsed;
+            }
+        }
+        if ((int) ($rateData['hits'] ?? 0) >= $maxHits) {
+            redirect_route('custom-order.form', [], ['error' => 'Terlalu banyak pengiriman formulir dalam waktu singkat. Silakan coba lagi beberapa menit lagi.']);
+        }
+        $rateData['hits'] = (int) ($rateData['hits'] ?? 0) + 1;
+        @file_put_contents($rateFile, json_encode($rateData), LOCK_EX);
+
         $request->validate([
             'nama_pemesan'       => 'required|string|max:255',
             'instansi_komunitas' => 'nullable|string|max:255',

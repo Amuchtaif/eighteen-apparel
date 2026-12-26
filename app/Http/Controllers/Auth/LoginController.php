@@ -12,6 +12,64 @@ use Core\Session;
 
 class LoginController extends Controller
 {
+    private const MAX_ATTEMPTS = 5;
+    private const DECAY_SECONDS = 60;
+
+    private function throttleFile(string $key): string
+    {
+        $dir = BASE_PATH . '/storage/framework/cache/data';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        return $dir . '/login_' . hash('sha256', $key) . '.json';
+    }
+
+    private function isRateLimited(string $key, int &$retryAfter = 0): bool
+    {
+        $file = $this->throttleFile($key);
+        if (!is_file($file)) {
+            return false;
+        }
+        $data = @json_decode((string) @file_get_contents($file), true);
+        if (!is_array($data)) {
+            return false;
+        }
+        $now = time();
+        $resetAt = (int) ($data['reset_at'] ?? 0);
+        if ($now >= $resetAt) {
+            @unlink($file);
+            return false;
+        }
+        if ((int) ($data['attempts'] ?? 0) >= self::MAX_ATTEMPTS) {
+            $retryAfter = max(1, $resetAt - $now);
+            return true;
+        }
+        return false;
+    }
+
+    private function hitRateLimit(string $key): void
+    {
+        $file = $this->throttleFile($key);
+        $now = time();
+        $data = ['attempts' => 0, 'reset_at' => $now + self::DECAY_SECONDS];
+        if (is_file($file)) {
+            $existing = @json_decode((string) @file_get_contents($file), true);
+            if (is_array($existing) && $now < (int) ($existing['reset_at'] ?? 0)) {
+                $data = $existing;
+            }
+        }
+        $data['attempts'] = (int) ($data['attempts'] ?? 0) + 1;
+        @file_put_contents($file, json_encode($data), LOCK_EX);
+    }
+
+    private function clearRateLimit(string $key): void
+    {
+        $file = $this->throttleFile($key);
+        if (is_file($file)) {
+            @unlink($file);
+        }
+    }
+
     public function showLoginForm(): void
     {
         if (Auth::check()) {
@@ -27,27 +85,33 @@ class LoginController extends Controller
             'password' => 'required|string',
         ]);
 
-        $email = trim((string) $request->input('email'));
+        $email = strtolower(trim((string) $request->input('email')));
         $password = (string) $request->input('password');
-        $user = User::firstWhere('email', $email);
+        $throttleKey = $request->ip() . '|' . $email;
 
-        if (!$user || !$user->is_active) {
-            Session::flash('_errors', ['email' => ['Akun tidak ditemukan atau sedang nonaktif. Silakan hubungi admin.']]);
+        $retryAfter = 0;
+        if ($this->isRateLimited($throttleKey, $retryAfter)) {
+            Session::flash('_errors', ['email' => ["Terlalu banyak percobaan login. Silakan coba lagi dalam {$retryAfter} detik."]]);
             Response::back([], true);
         }
 
-        $isCustomer = $user->role && $user->role->name === 'Customer';
-        if ($isCustomer) {
-            Session::flash('_errors', ['email' => ['Halaman ini khusus untuk login staf dan admin.']]);
+        $user = User::firstWhere('email', $email);
+        $isCustomer = $user && $user->role && $user->role->name === 'Customer';
+
+        if (!$user || !$user->is_active || $isCustomer) {
+            $this->hitRateLimit($throttleKey);
+            Session::flash('_errors', ['email' => ['Email atau kata sandi tidak valid, atau akun tidak memiliki akses.']]);
             Response::back([], true);
         }
 
         if (Auth::attempt(['email' => $email, 'password' => $password], $request->filled('remember'))) {
+            $this->clearRateLimit($throttleKey);
             $user->update(['last_login_at' => now()->toDateTimeString()]);
             $this->redirectUser($user);
         }
 
-        Session::flash('_errors', ['email' => ['Email atau kata sandi yang Anda masukkan salah.']]);
+        $this->hitRateLimit($throttleKey);
+        Session::flash('_errors', ['email' => ['Email atau kata sandi tidak valid, atau akun tidak memiliki akses.']]);
         Response::back([], true);
     }
 

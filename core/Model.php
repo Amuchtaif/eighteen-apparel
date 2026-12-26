@@ -78,8 +78,27 @@ abstract class Model implements JsonSerializable, ArrayAccess
         return $row ? static::hydrate($row) : null;
     }
 
+    protected static function sanitizeIdentifier(string $identifier): string
+    {
+        if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $identifier)) {
+            throw new \InvalidArgumentException("Invalid SQL identifier: {$identifier}");
+        }
+        return $identifier;
+    }
+
+    protected static function sanitizeOperator(string $operator): string
+    {
+        $op = strtoupper(trim($operator));
+        $allowed = ['=', '!=', '<>', '<', '>', '<=', '>=', 'LIKE', 'NOT LIKE'];
+        if (!in_array($op, $allowed, true)) {
+            throw new \InvalidArgumentException("Invalid SQL operator: {$operator}");
+        }
+        return $op;
+    }
+
     public static function all(string $orderBy = 'id', string $direction = 'ASC'): array
     {
+        $orderBy = static::sanitizeIdentifier($orderBy);
         $dir = strtoupper($direction) === 'DESC' ? 'DESC' : 'ASC';
         $sql = 'SELECT * FROM `' . static::$table . '`';
         if (static::$softDeletes) {
@@ -91,6 +110,8 @@ abstract class Model implements JsonSerializable, ArrayAccess
 
     public static function where(string $column, mixed $value, string $operator = '='): array
     {
+        $column = static::sanitizeIdentifier($column);
+        $operator = static::sanitizeOperator($operator);
         $sql = 'SELECT * FROM `' . static::$table . "` WHERE `{$column}` {$operator} ?";
         if (static::$softDeletes) {
             $sql .= ' AND `deleted_at` IS NULL';
@@ -100,6 +121,8 @@ abstract class Model implements JsonSerializable, ArrayAccess
 
     public static function firstWhere(string $column, mixed $value, string $operator = '='): ?static
     {
+        $column = static::sanitizeIdentifier($column);
+        $operator = static::sanitizeOperator($operator);
         $sql = 'SELECT * FROM `' . static::$table . "` WHERE `{$column}` {$operator} ?";
         if (static::$softDeletes) {
             $sql .= ' AND `deleted_at` IS NULL';
@@ -127,6 +150,7 @@ abstract class Model implements JsonSerializable, ArrayAccess
 
     public static function sumColumn(string $column, string $whereSql = '', array $params = []): float
     {
+        $column = static::sanitizeIdentifier($column);
         $clauses = [];
         if (static::$softDeletes) {
             $clauses[] = '`deleted_at` IS NULL';

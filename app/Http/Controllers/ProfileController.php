@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AuditLogService;
 use Core\Auth;
 use Core\Request;
 use Core\Response;
@@ -38,6 +39,7 @@ class ProfileController extends Controller
             'email' => $request->input('email'),
         ];
 
+        $passwordChanged = false;
         if ($request->filled('password')) {
             $hashed = (string) $user->getRawAttribute('password', '');
             if (!password_verify((string) $request->input('current_password'), $hashed)) {
@@ -45,9 +47,24 @@ class ProfileController extends Controller
                 Response::back([], true);
             }
             $updateData['password'] = password_hash((string) $request->input('password'), PASSWORD_BCRYPT, ['cost' => 12]);
+            $passwordChanged = true;
         }
 
         $user->update($updateData);
+
+        if ($passwordChanged) {
+            Session::regenerate();
+            Session::regenerateToken();
+            AuditLogService::record(
+                'profile.password_changed',
+                'user',
+                $user->id,
+                null,
+                ['email' => (string) $user->email],
+                'User mengganti kata sandi akun sendiri',
+                (int) $user->id
+            );
+        }
 
         redirect_route('settings.edit', [], ['success' => 'Informasi akun berhasil diperbarui.']);
     }

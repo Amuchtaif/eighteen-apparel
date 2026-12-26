@@ -58,7 +58,7 @@ function testInProcessRender(int $userId, string $uri, string $label, bool $expe
     file_put_contents($tmp, "<?php\n" . $script);
     $out = [];
     $rc = 0;
-    exec('d:\xampp\php\php.exe ' . escapeshellarg($tmp) . ' 2>&1', $out, $rc);
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmp) . ' 2>&1', $out, $rc);
     @unlink($tmp);
     $body = implode("\n", $out);
 

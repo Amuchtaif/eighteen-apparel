@@ -3,11 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Models\Position;
+use Core\Auth;
 use Core\Request;
 use Core\Response;
 
 class PositionController extends Controller
 {
+    private function requireManage(Request $request): void
+    {
+        $user = Auth::user();
+        if (!$user || !$user->canAny(['employees.edit', 'roles.manage'])) {
+            $msg = 'Akses ditolak: Anda tidak memiliki izin mengelola jabatan.';
+            if ($request->expectsJson()) {
+                Response::json(['success' => false, 'message' => $msg], 403);
+            }
+            Response::abort(403, $msg);
+        }
+    }
+
     public function index(Request $request): void
     {
         $search = $request->input('search');
@@ -33,13 +46,17 @@ class PositionController extends Controller
 
     public function store(Request $request): void
     {
+        $this->requireManage($request);
+
         $request->validate([
             'name' => 'required|string|max:255|unique:positions,name',
             'description' => 'nullable|string',
             'is_active' => 'required|boolean',
         ]);
 
-        $position = Position::create($request->all());
+        $data = $request->only(['name', 'description', 'is_active']);
+        $data['is_active'] = filter_var($data['is_active'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? (bool) $data['is_active'];
+        $position = Position::create($data);
 
         if ($request->expectsJson()) {
             Response::json([
@@ -54,6 +71,8 @@ class PositionController extends Controller
 
     public function edit(Request $request, int|string $id): void
     {
+        $this->requireManage($request);
+
         $position = Position::findOrFail($id);
         if ($request->expectsJson()) {
             Response::json($position);
@@ -63,6 +82,8 @@ class PositionController extends Controller
 
     public function update(Request $request, int|string $id): void
     {
+        $this->requireManage($request);
+
         $position = Position::findOrFail($id);
         $request->validate([
             'name' => 'required|string|max:255|unique:positions,name,' . $position->id,
@@ -70,7 +91,9 @@ class PositionController extends Controller
             'is_active' => 'required|boolean',
         ]);
 
-        $position->update($request->all());
+        $data = $request->only(['name', 'description', 'is_active']);
+        $data['is_active'] = filter_var($data['is_active'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? (bool) $data['is_active'];
+        $position->update($data);
 
         if ($request->expectsJson()) {
             Response::json([
@@ -85,6 +108,8 @@ class PositionController extends Controller
 
     public function destroy(Request $request, int|string $id): void
     {
+        $this->requireManage($request);
+
         $position = Position::findOrFail($id);
 
         if ($position->employeesCount() > 0) {

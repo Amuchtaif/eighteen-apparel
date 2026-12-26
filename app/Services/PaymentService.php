@@ -14,8 +14,9 @@ class PaymentService
     public function generateInvoiceNumber(): string
     {
         $prefix = 'INV-' . now()->format('Ym') . '-';
+        $lock = Database::driver() === 'sqlite' ? '' : ' FOR UPDATE';
         $latest = Database::fetch(
-            'SELECT invoice_number FROM invoices WHERE invoice_number LIKE ? ORDER BY invoice_number DESC LIMIT 1',
+            "SELECT invoice_number FROM invoices WHERE invoice_number LIKE ? ORDER BY invoice_number DESC LIMIT 1{$lock}",
             [$prefix . '%']
         );
         $seq = 1;

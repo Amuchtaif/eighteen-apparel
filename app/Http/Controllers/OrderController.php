@@ -454,7 +454,17 @@ class OrderController extends Controller
             'status_produksi' => $order->status_produksi,
         ];
 
-        Database::transaction(function () use ($order, $snapshot, $actor) {
+        $filesToUnlink = [];
+
+        Database::transaction(function () use ($order, $snapshot, $actor, &$filesToUnlink) {
+            $designRows = Database::fetchAll('SELECT file_path FROM design_files WHERE order_id = ?', [$order->id]);
+            $attachRows = Database::fetchAll('SELECT file_path FROM order_attachments WHERE order_id = ?', [$order->id]);
+            foreach (array_merge($designRows, $attachRows) as $row) {
+                if (!empty($row['file_path'])) {
+                    $filesToUnlink[] = (string) $row['file_path'];
+                }
+            }
+
             Database::query('DELETE FROM order_items WHERE order_id = ?', [$order->id]);
             Database::query('DELETE FROM order_production_stages WHERE order_id = ?', [$order->id]);
             Database::query('DELETE FROM delivery_records WHERE order_id = ?', [$order->id]);
@@ -476,6 +486,16 @@ class OrderController extends Controller
                 (int) $actor->id
             );
         });
+
+        $baseStorage = realpath(BASE_PATH . '/storage/app/public');
+        if ($baseStorage) {
+            foreach ($filesToUnlink as $relPath) {
+                $full = realpath($baseStorage . '/' . ltrim($relPath, '/'));
+                if ($full && str_starts_with($full, $baseStorage . DIRECTORY_SEPARATOR) && is_file($full)) {
+                    @unlink($full);
+                }
+            }
+        }
 
         if ($request->expectsJson()) {
             Response::json(['success' => true, 'message' => 'Pesanan berhasil dihapus.']);

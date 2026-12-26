@@ -105,7 +105,7 @@ class PaymentController extends Controller
             'invoice_id' => 'required|exists:invoices,id',
             'payment_date' => 'required|date',
             'amount' => 'required|numeric|min:1',
-            'payment_method' => 'required|string|in:cash,bank_transfer,ewallet',
+            'payment_method' => 'required|string|in:cash,bank_transfer,qris,e_wallet,ewallet',
             'reference_number' => 'nullable|string|max:255',
             'proof_file' => 'nullable|file|mimes:jpg,jpeg,png,webp,pdf|max:5120',
             'notes' => 'nullable|string|max:1000',
@@ -120,10 +120,15 @@ class PaymentController extends Controller
                 throw new Exception('Jumlah pembayaran harus lebih besar dari 0.');
             }
 
+            $method = (string) $validated['payment_method'];
+            if ($method === 'ewallet') {
+                $method = 'e_wallet';
+            }
+
             $data = [
                 'payment_date' => $validated['payment_date'],
                 'amount' => $amount,
-                'payment_method' => $validated['payment_method'],
+                'payment_method' => $method,
                 'reference_number' => $validated['reference_number'] !== null ? trim((string) $validated['reference_number']) : null,
                 'notes' => $validated['notes'] !== null ? trim((string) $validated['notes']) : null,
             ];

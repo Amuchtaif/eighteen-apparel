@@ -15,6 +15,18 @@ use Exception;
 
 class InvoiceController extends Controller
 {
+    private function requirePermission(Request $request, string $permission): void
+    {
+        $user = Auth::user();
+        if (!$user || !$user->can($permission)) {
+            $msg = "Akses ditolak: Anda tidak memiliki izin ({$permission}).";
+            if ($request->expectsJson()) {
+                Response::json(['success' => false, 'message' => $msg], 403);
+            }
+            Response::abort(403, $msg);
+        }
+    }
+
     public function index(Request $request): void
     {
         $search = $request->input('search');
@@ -41,6 +53,8 @@ class InvoiceController extends Controller
 
     public function create(Request $request): void
     {
+        $this->requirePermission($request, 'payments.manage');
+
         $rows = Database::fetchAll(
             "SELECT o.* FROM orders o
              WHERE o.deleted_at IS NULL
@@ -64,6 +78,8 @@ class InvoiceController extends Controller
 
     public function store(Request $request): void
     {
+        $this->requirePermission($request, 'payments.manage');
+
         $request->validate([
             'order_id' => 'required|exists:orders,id',
         ]);
@@ -152,6 +168,8 @@ class InvoiceController extends Controller
 
     public function destroy(Request $request, int|string $id): void
     {
+        $this->requirePermission($request, 'payments.manage');
+
         $invoice = Invoice::findOrFail($id);
 
         if ($invoice->status === 'paid') {
@@ -163,9 +181,64 @@ class InvoiceController extends Controller
         }
 
         try {
-            Database::transaction(function () use ($invoice) {
-                Database::query('DELETE FROM payments WHERE invoice_id = ?', [$invoice->id]);
+            $actorId = Auth::id();
+            $before = [
+                'invoice_number' => (string) $invoice->invoice_number,
+                'order_id' => $invoice->order_id ? (int) $invoice->order_id : null,
+                'total_amount' => round((float) $invoice->total_amount, 2),
+                'status' => (string) $invoice->status,
+                'total_paid' => round($invoice->totalPaid(), 2),
+            ];
+
+            Database::transaction(function () use ($invoice, $before, $actorId) {
+                $orderId = $invoice->order_id ? (int) $invoice->order_id : null;
+                $invoiceId = (int) $invoice->id;
+
+                Database::query('DELETE FROM payments WHERE invoice_id = ?', [$invoiceId]);
                 $invoice->delete();
+
+                // Recalculate parent order financial summary from remaining non-cancelled invoices
+                if ($orderId !== null) {
+                    $orderRow = Database::fetch('SELECT id, total_tagihan FROM orders WHERE id = ? AND deleted_at IS NULL LIMIT 1', [$orderId]);
+                    if ($orderRow) {
+                        $totalTagihan = round((float) $orderRow['total_tagihan'], 2);
+                        $totalPaid = round((float) Database::fetchColumn(
+                            "SELECT COALESCE(SUM(p.amount), 0)
+                             FROM payments p
+                             INNER JOIN invoices i ON i.id = p.invoice_id
+                             WHERE i.order_id = ? AND i.status != 'cancelled'",
+                            [$orderId]
+                        ), 2);
+                        $sisa = max(0.00, round($totalTagihan - $totalPaid, 2));
+                        if ($totalPaid <= 0) {
+                            $payStatus = 'Belum DP';
+                        } elseif ($totalTagihan > 0 && $sisa <= 0) {
+                            $payStatus = 'Lunas';
+                        } else {
+                            $payStatus = 'DP';
+                        }
+                        Database::query(
+                            'UPDATE orders SET dp = ?, sisa_tagihan = ?, status_pembayaran = ?, updated_at = ? WHERE id = ?',
+                            [
+                                number_format($totalPaid, 2, '.', ''),
+                                number_format($sisa, 2, '.', ''),
+                                $payStatus,
+                                date('Y-m-d H:i:s'),
+                                $orderId,
+                            ]
+                        );
+                    }
+                }
+
+                AuditLogService::record(
+                    'invoice.deleted',
+                    'invoice',
+                    $invoiceId,
+                    $before,
+                    null,
+                    null,
+                    $actorId
+                );
             });
 
             if ($request->expectsJson()) {

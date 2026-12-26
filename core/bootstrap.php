@@ -41,6 +41,13 @@ if (\Core\Env::get('APP_DEBUG', false)) {
 // Load global helpers
 require_once BASE_PATH . '/core/helpers.php';
 
+// Send baseline security headers for HTTP responses
+if (PHP_SAPI !== 'cli' && !headers_sent()) {
+    header('X-Frame-Options: SAMEORIGIN');
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+}
+
 // Start native PHP session
 \Core\Session::start();
 

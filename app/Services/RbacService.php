@@ -37,6 +37,24 @@ class RbacService
         'audit_logs.view',
     ];
 
+    /**
+     * Per-request memoization caches (cleared whenever roles/permissions change).
+     */
+    private static array $roleIdsCache = [];
+    private static array $roleNamesCache = [];
+    private static array $permissionsCache = [];
+
+    public static function clearCache(?int $userId = null): void
+    {
+        if ($userId === null) {
+            self::$roleIdsCache = [];
+            self::$roleNamesCache = [];
+            self::$permissionsCache = [];
+            return;
+        }
+        unset(self::$roleIdsCache[$userId], self::$roleNamesCache[$userId], self::$permissionsCache[$userId]);
+    }
+
     public static function isSuperAdmin(?User $user): bool
     {
         if (!$user || !$user->is_active) {
@@ -64,6 +82,10 @@ class RbacService
      */
     public static function getUserRoleIds(User $user): array
     {
+        $uid = (int) $user->id;
+        if (isset(self::$roleIdsCache[$uid])) {
+            return self::$roleIdsCache[$uid];
+        }
         $rows = Database::fetchAll(
             'SELECT DISTINCT r.id
              FROM roles r
@@ -72,13 +94,17 @@ class RbacService
                    r.id = (SELECT u.role_id FROM users u WHERE u.id = ? AND u.deleted_at IS NULL AND u.is_active = 1 LIMIT 1)
                    OR r.id IN (SELECT ur.role_id FROM user_roles ur WHERE ur.user_id = ?)
                )',
-            [$user->id, $user->id]
+            [$uid, $uid]
         );
-        return array_map(fn($r) => (int) $r['id'], $rows);
+        return self::$roleIdsCache[$uid] = array_map(fn($r) => (int) $r['id'], $rows);
     }
 
     public static function getUserRoleNames(User $user): array
     {
+        $uid = (int) $user->id;
+        if (isset(self::$roleNamesCache[$uid])) {
+            return self::$roleNamesCache[$uid];
+        }
         $rows = Database::fetchAll(
             'SELECT DISTINCT r.name
              FROM roles r
@@ -87,9 +113,9 @@ class RbacService
                    r.id = (SELECT u.role_id FROM users u WHERE u.id = ? AND u.deleted_at IS NULL AND u.is_active = 1 LIMIT 1)
                    OR r.id IN (SELECT ur.role_id FROM user_roles ur WHERE ur.user_id = ?)
                )',
-            [$user->id, $user->id]
+            [$uid, $uid]
         );
-        return array_map(fn($r) => (string) $r['name'], $rows);
+        return self::$roleNamesCache[$uid] = array_map(fn($r) => (string) $r['name'], $rows);
     }
 
     /**
@@ -97,15 +123,20 @@ class RbacService
      */
     public static function getUserPermissions(User $user): array
     {
-        $fresh = Database::fetch('SELECT id, role_id, is_active, is_full_access FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1', [$user->id]);
+        $uid = (int) $user->id;
+        if (isset(self::$permissionsCache[$uid])) {
+            return self::$permissionsCache[$uid];
+        }
+
+        $fresh = Database::fetch('SELECT id, role_id, is_active, is_full_access FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1', [$uid]);
         if (!$fresh || !(bool) $fresh['is_active']) {
-            return [];
+            return self::$permissionsCache[$uid] = [];
         }
 
         $roleNames = self::getUserRoleNames($user);
         if (in_array('Super Admin', $roleNames, true)) {
             $all = Database::fetchAll('SELECT code FROM permissions');
-            return array_map(fn($r) => (string) $r['code'], $all);
+            return self::$permissionsCache[$uid] = array_map(fn($r) => (string) $r['code'], $all);
         }
 
         $granted = [];
@@ -140,7 +171,7 @@ class RbacService
              FROM user_permissions up
              JOIN permissions p ON p.id = up.permission_id
              WHERE up.user_id = ?',
-            [$user->id]
+            [$uid]
         );
         foreach ($overrides as $ov) {
             $code = (string) $ov['code'];
@@ -156,7 +187,7 @@ class RbacService
             unset($granted['security.super_admin'], $granted['users.full_access']);
         }
 
-        return array_keys($granted);
+        return self::$permissionsCache[$uid] = array_keys($granted);
     }
 
     public static function can(?User $user, string $permission): bool
@@ -220,6 +251,7 @@ class RbacService
                 [$enabled ? 1 : 0, date('Y-m-d H:i:s'), $target->id]
             );
             $target->is_full_access = $enabled;
+            self::clearCache((int) $target->id);
 
             AuditLogService::record(
                 $enabled ? 'full_access.granted' : 'full_access.revoked',
@@ -280,6 +312,7 @@ class RbacService
                     [$role->id, $pid, $now]
                 );
             }
+            self::clearCache();
 
             $afterRows = Database::fetchAll(
                 'SELECT p.code FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? ORDER BY p.code',
@@ -313,6 +346,7 @@ class RbacService
             foreach ($cleanIds as $rid) {
                 Database::query('INSERT IGNORE INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)', [$target->id, $rid, $now]);
             }
+            self::clearCache((int) $target->id);
             $after = self::getUserRoleNames($target);
 
             if ($before !== $after) {

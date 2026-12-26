@@ -3,11 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Models\Package;
+use Core\Auth;
 use Core\Request;
 use Core\Response;
 
 class PackageController extends Controller
 {
+    private function requirePermission(Request $request, string $permission): void
+    {
+        $user = Auth::user();
+        if (!$user || !$user->can($permission)) {
+            $msg = "Akses ditolak: Anda tidak memiliki izin ({$permission}).";
+            if ($request->expectsJson()) {
+                Response::json(['success' => false, 'message' => $msg], 403);
+            }
+            Response::abort(403, $msg);
+        }
+    }
+
     public function index(Request $request): void
     {
         $search = $request->input('search');
@@ -43,6 +56,8 @@ class PackageController extends Controller
 
     public function store(Request $request): void
     {
+        $this->requirePermission($request, 'pricing.manage');
+
         $request->validate([
             'name' => 'required|string|unique:packages,name|max:255',
             'description' => 'nullable|string',
@@ -67,6 +82,8 @@ class PackageController extends Controller
 
     public function edit(Request $request, int|string $id): void
     {
+        $this->requirePermission($request, 'pricing.manage');
+
         $package = Package::findOrFail($id);
         if ($request->expectsJson()) {
             Response::json($package);
@@ -76,6 +93,8 @@ class PackageController extends Controller
 
     public function update(Request $request, int|string $id): void
     {
+        $this->requirePermission($request, 'pricing.manage');
+
         $package = Package::findOrFail($id);
         $request->validate([
             'name' => 'required|string|max:255|unique:packages,name,' . $package->id,
@@ -101,6 +120,8 @@ class PackageController extends Controller
 
     public function destroy(Request $request, int|string $id): void
     {
+        $this->requirePermission($request, 'pricing.manage');
+
         $package = Package::findOrFail($id);
         if ($package->ordersCount() > 0) {
             $msg = 'Tidak dapat menghapus paket. Paket ini memiliki pesanan aktif.';

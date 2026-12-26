@@ -3,10 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Models\Office;
+use Core\Auth;
 use Core\Request;
+use Core\Response;
 
 class OfficeController extends Controller
 {
+    private function requireManage(Request $request): void
+    {
+        $user = Auth::user();
+        if (!$user || !$user->can('attendance.manage')) {
+            $msg = 'Akses ditolak: Anda tidak memiliki izin (attendance.manage).';
+            if ($request->expectsJson()) {
+                Response::json(['success' => false, 'message' => $msg], 403);
+            }
+            Response::abort(403, $msg);
+        }
+    }
+
     public function index(): void
     {
         $offices = Office::paginateQuery('SELECT *', 'FROM offices', '1=1', [], 'ORDER BY id ASC', 10);
@@ -15,6 +29,8 @@ class OfficeController extends Controller
 
     public function store(Request $request): void
     {
+        $this->requireManage($request);
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'address' => 'nullable|string',
@@ -32,6 +48,8 @@ class OfficeController extends Controller
 
     public function update(Request $request, int|string $id): void
     {
+        $this->requireManage($request);
+
         $office = Office::findOrFail($id);
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -48,8 +66,10 @@ class OfficeController extends Controller
         redirect_route('offices.index', [], ['success' => 'Lokasi Kantor berhasil diperbarui.']);
     }
 
-    public function destroy(int|string $id): void
+    public function destroy(Request $request, int|string $id): void
     {
+        $this->requireManage($request);
+
         $office = Office::findOrFail($id);
         if ($office->employeesCount() > 0) {
             redirect_route('offices.index', [], ['error' => 'Gagal menghapus Lokasi Kantor karena masih memiliki pegawai.']);

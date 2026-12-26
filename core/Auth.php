@@ -67,6 +67,8 @@ class Auth
     public static function login(User $user, bool $remember = false): void
     {
         Session::start();
+        Session::regenerate();
+        Session::regenerateToken();
         if ($remember && session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
             $params = session_get_cookie_params();
             setcookie(session_name(), session_id(), [
@@ -78,8 +80,6 @@ class Auth
                 'samesite' => 'Lax',
             ]);
         }
-        Session::regenerate();
-        Session::regenerateToken();
         $_SESSION['auth_user_id'] = (int) $user->id;
         self::$cachedUser = $user;
         self::$resolved = true;
